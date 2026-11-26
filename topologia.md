@@ -8,14 +8,14 @@
 flowchart LR
     subgraph EXT["Zona EXTERNA (não confiável) · 10.9.0.0/24 · bridge br-ext<br/>modo hub: ageing_time 0"]
         ATK["<b>Atacante</b><br/>10.9.0.105<br/>Scapy, synflood, nc<br/>cap: NET_ADMIN, NET_RAW"]
-        CLI["<b>Cliente legítimo</b><br/>10.9.0.5<br/>curl, telnet<br/>(tráfego benigno)"]
+        CLI["<b>Cliente legítimo</b><br/>10.9.0.5<br/>curl, telnet<br/>(tráfego benigno)<br/>cap: NET_ADMIN (rota)"]
         SW(["Switch A = br-ext<br/>(L2, não altera MAC)"])
         ATK --- SW
         CLI --- SW
     end
 
     subgraph FWZ["Ponto de interceção"]
-        FW["<b>Firewall</b> (Python + Scapy + NFQUEUE)<br/>eth-ext 10.9.0.11<br/>eth-int 192.168.60.11<br/>eth-mon 172.20.0.11<br/>ip_forward=1 · cap: NET_ADMIN, NET_RAW<br/>iptables: PREROUTING/FORWARD → NFQUEUE"]
+        FW["<b>Firewall</b> (Python + Scapy + NFQUEUE)<br/>eth-ext 10.9.0.11<br/>eth-int 192.168.60.11<br/>eth-mon 172.20.0.11<br/>ip_forward=1 · rp_filter=0 · send_redirects=0<br/>cap: NET_ADMIN, NET_RAW<br/>iptables: PREROUTING/FORWARD → NFQUEUE"]
     end
 
     subgraph INT["Zona INTERNA (protegida) · 192.168.60.0/24 · bridge br-int"]
@@ -39,7 +39,7 @@ flowchart LR
     ATK ==>|"ataques: SYN flood, RST, hijacking, spoofing, traceroute"| FW
     ATK -.->|"sniffing passivo (hub): vê o tráfego do cliente"| CLI
     FW ==>|"tráfego permitido"| SRV
-    SRV -.->|"saída: só respostas + whitelist (default deny)"| FW
+    SRV ==>|"saída: só respostas + whitelist (default deny)"| FW
     FW -->|"eventos JSON (telemetria)"| LOKI
 ```
 
@@ -67,6 +67,8 @@ flowchart LR
 Todos os pacotes entre a zona externa e a zona interna entram no kernel da firewall. O iptables envia-os para a NFQUEUE, onde o nosso código decide entre accept, drop, reject, limit e temp block.
 
 - **FORWARD → NFQUEUE**: tráfego externo ↔ interno (ataques 1 a 7).
+- **FORWARD de/para eth-mon → DROP**: a rede de monitorização nunca é alcançável a partir das outras zonas.
+- **rp_filter=0**: o uRPF é feito pelo nosso código (e registado), não pelo kernel.
 - **PREROUTING → NFQUEUE**: pacotes com TTL baixo (traceroute), porque o kernel decrementa o TTL e gera o Time Exceeded antes do FORWARD.
 
 ## Tráfego que não atravessa a firewall (fora de âmbito)
