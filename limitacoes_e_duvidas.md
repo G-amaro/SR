@@ -1,0 +1,58 @@
+# TP4: limitações, vulnerabilidades e dúvidas (discutidas na matriz)
+
+## Gerais / topologia
+1. **Dependência do MAC.** Só funciona porque a firewall está ligada diretamente (bridge = switch) à rede do atacante e do cliente. Com um router pelo meio, todos os pacotes chegam com o MAC do router e o indicador deixa de servir.
+2. **MAC forjável.** O atacante pode forjar o MAC (Scapy `Ether(src=...)`, `macchanger`). Testar cada ataque com o MAC verdadeiro e com o MAC forjado, e reportar o resultado real.
+3. **TTL e IP ID fracos.** O TTL pouco distingue no lab (ambos Linux, mesma rede). O IP ID depende da ferramenta (o Scapy usa id=1 por omissão); um atacante cuidadoso imita-o.
+4. **Tráfego que não atravessa a firewall.** Tudo o que acontece entre hosts da mesma rede externa (cliente e atacante) é invisível: sniffing, sniff-and-spoof de um ping cliente->servidor, ARP spoofing.
+5. **Desempenho Python + NFQUEUE.** Pode não aguentar o débito do synflood.c. Decidir e documentar fail-open (`--queue-bypass`) vs fail-closed.
+6. **uRPF/ingress filtering** só é forte no lab; numa interface virada para a Internet (rota default) só apanha IPs internos/reservados.
+7. **Parâmetros (limiares, janelas, durações)** são valores iniciais, calibrados depois do baseline.
+8. **Uso de telnet.** Protocolo inseguro, mantido de propósito para reproduzir os ataques do TP2. Recomendação: SSH.
+
+## Por ataque
+### SYN Flooding Attack
+- O contador por IP não dispara contra o synflood.py (IPs aleatórios, 1 SYN por IP); serve só para floods sem spoofing.
+- IPs forjados dentro da subnet externa passam no uRPF; resta o indicador agregado (SYN em aberto).
+- O atacante pode forjar o IP de um cliente legítimo para o fazer bloquear (DoS provocado pela firewall). Mitigar com bloqueio curto e exceção para IPs com histórico.
+- Risco de flapping: resolvido com histerese (limiares diferentes para ligar e desligar, e medir a taxa de SYN à entrada da firewall).
+- Sem reject: o RST iria para inocentes (backscatter).
+
+### TCP RST Attack
+- Verificar o seq não apanha o atacante das aulas (ele vê e copia o seq certo); só apanha atacantes às cegas.
+- A linha "dados depois do RST" só deteta: a sessão já caiu (Detected only).
+- Garantir que os RST legítimos (saída normal do telnet) passam (falsos positivos).
+
+### TCP Session Hijacking
+- A dessincronização (mesmo seq com conteúdo diferente, ACK storm) só deteta: o comando já foi executado.
+- A blacklist de comandos não funciona com tráfego cifrado (SSH) nem com comandos disfarçados (`r''m`, base64), e dá falsos positivos (utilizador legítimo a escrever `rm`); por isso só leva drop combinada com outro sinal.
+- O comando de teste deve ser inofensivo e fora da blacklist (`touch /tmp/pwned`), senão o teste é batota. A blacklist testa-se à parte, com variações.
+
+### Reverse Shell
+- Uma regra só sobre SYN deixa passar uma reverse shell por UDP; a regra deve cobrir qualquer fluxo novo iniciado pelo servidor (TCP/UDP/ICMP).
+- A whitelist de saída pode ser abusada (ex.: destino/porta de DNS permitidos).
+- Se a firewall detetar isto, o servidor já está comprometido (o hijacking passou).
+
+### Spoofing (ICMP)
+- Um IP forjado da mesma subnet só é apanhado pela tabela IP<->MAC, que tem de ser aprendida (pode ser envenenada na aprendizagem) ou configurada à mão.
+- Um MAC forjado deixa só o rate limit (linha 3).
+
+### Sniff-and-then-Spoof
+- Só é defensável quando o ping atravessa a firewall (o servidor a fazer ping para fora). O caso "cliente faz ping ao servidor e o atacante responde" acontece todo na rede externa e é invisível.
+- O id e o seq do ICMP são copiados pelo atacante; a linha "resposta sem pedido" só apanha respostas às cegas.
+- Duplicados só detetam: a resposta falsa costuma chegar primeiro.
+- O ping a 10.9.0.99 (inexistente, mesma rede) só resulta com ARP spoofing (extra, fora de âmbito).
+- O caso 8.8.8.8 depende do gateway do Docker (o MAC esperado é o do gateway).
+
+### Sniffing
+- É passivo e invisível à firewall: só se deteta a exposição (credenciais em claro), não o sniffer.
+- Cifrar na firewall não resolve (a password já foi exposta antes de lá chegar); a solução é cifra de ponta a ponta (SSH/HTTPS), como recomendação.
+- O telnet não pode ser bloqueado, porque é preciso para os testes de RST e hijacking: resultado esperado "Detected only".
+- Não guardar passwords nos logs (secção 9 do enunciado).
+
+## Dúvidas para o professor
+1. Usar a associação IP<->MAC como indicador é aceitável, se também testarmos com o MAC forjado?
+2. O TP3 (VPN Tunnel) conta como "cenário usado em aula" ou fica como extra (deteção de túneis não autorizados)?
+3. O Traceroute conta como ataque obrigatório?
+4. Pode correr um servidor telnet no servidor protegido, além do nginx, para reproduzir o TP2?
+5. Pode ter um 5.º container (cliente legítimo) na mesma rede do atacante?
