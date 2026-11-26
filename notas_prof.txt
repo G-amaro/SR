@@ -1,0 +1,43 @@
+Falei com o professor sobre a organização do trabalho e a proposta é termos 4 containers (ou se vocês quiserem fazer cada parte em uma VM), com a seguinte estrutura:
+
+Container 1 – Atacante
+
+Responsável por enviar tráfego malicioso para tentar comprometer o serviço.
+
+Podemos utilizar os ataques abordados nas aulas, nomeadamente:
+
+SYN Flood
+
+TCP Session Hijacking
+
+Sniffing
+
+Spoofing
+etc                                                                      
+Também podemos acrescentar outros ataques.
+
+Container 2 – Firewall
+
+Desenvolver um programa próprio em Python ou C.
+
+A firewall deverá ser capaz de:
+
+Permitir tráfego;
+
+Bloquear tráfego;
+
+Limitar tráfego.
+
+Container 3 – Servidor protegido
+
+Terá o serviço que pretendemos proteger.
+
+Podemos optar por um servidor Web HTTP ou por uma base de dados SQL.
+
+Container 4 – Sistema de Monitorização (Grafana)
+
+Recebe os registos (logs) da firewall.
+
+Apresenta gráficos, alertas e histórico dos ataques.
+
+A ideia é que o tráfego enviado pelo atacante passe pela firewall antes de chegar ao servidor. A firewall analisa o tráfego e toma decisões, enquanto o Grafana permite acompanhar e visualizar os eventos e as ações realizadas pela firewall.

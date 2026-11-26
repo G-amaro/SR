@@ -1,0 +1,39 @@
+Aqui está, por ordem:
+
+Fundação
+
+Confirma a lista exata de ataques das aulas, com os nomes usados nos slides.
+Escolhe o servidor protegido. Recomendo HTTP com nginx ou Flask.
+Escreve a matriz de rastreabilidade: ataque, indicador, resposta e medida de sucesso.
+Desenha a topologia: redes Docker, IPs e a firewall como router entre a rede do atacante e a do servidor.
+Cria o docker-compose com atacante, cliente legítimo, firewall, servidor e Grafana com Loki.
+Confirma o encaminhamento: o atacante só chega ao servidor através da firewall.
+
+Firewall base
+7. Liga o iptables a uma NFQUEUE na firewall e escreve o loop em Python com netfilterqueue e Scapy, aceitando tudo.
+8. Define o formato dos eventos em JSON com os campos da secção 6.2 do enunciado e regista cada decisão.
+9. Envia os logs para o Loki e cria um primeiro dashboard no Grafana com tráfego permitido e bloqueado.
+10. Implementa a política base: deny por defeito, allow para a porta do serviço, e drop, reject, limit e bloqueio temporário.
+11. Cria o gerador de tráfego legítimo e mede a baseline de disponibilidade e latência.
+
+Ataques, um de cada vez
+12. SYN flood: corre o ataque sem defesa e mede o efeito.
+13. Deteta SYNs por origem numa janela de tempo e responde com rate limit ou bloqueio temporário. Testa com e sem defesa.
+14. Spoofing: deteta IPs de origem impossíveis na interface ou incoerências de TTL e MAC, e descarta-os.
+15. Sniffing: define o que é detetável, por exemplo ARP poisoning ou modo promíscuo, e aplica a resposta.
+16. TCP session hijacking: segue o estado das ligações e deteta números de sequência fora da janela ou RSTs injetados.
+17. Ataques extra, se houver tempo.
+
+Monitorização final
+18. Completa o dashboard com deteções separadas das ações, o resultado de cada teste e o estado dos serviços.
+19. Cria um script que corre cada teste completo e regista o início e o fim do ataque.
+
+Checkpoint
+20. Prepara a apresentação de 10 minutos: arquitetura, matriz, demo do que já funciona e próximos passos.
+
+Final
+21. Repete cada teste várias vezes e analisa os falsos positivos e os falsos negativos.
+22. Escreve o README com os comandos exatos e o relatório com todas as secções do ponto 8, incluindo a declaração de uso de IA.
+23. Ensaia a demo e cria o zip NS-TP4-PL1x.
+
+Se chegares ao checkpoint com o passo 16 feito, estás muito bem. Queres que comece pelo passo 5, o docker-compose?
