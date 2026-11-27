@@ -1,0 +1,204 @@
+# TP4 - Firewall: laboratório em containers
+# Os serviços entram um de cada vez.
+
+# Formato 3.8: compatível com o docker-compose 1.x da VM SEED e com o "docker compose" v2.
+# (O nome do projeto, tp4, está no ficheiro .env: COMPOSE_PROJECT_NAME.)
+version: "3.8"
+
+services:
+
+  # Servidor protegido: nginx :80 + telnet :23, só na rede interna.
+  servidor:
+    build: ./servidor                       # usa o Dockerfile em ./servidor
+    image: tp4/servidor
+    container_name: servidor                # nome fixo (docker exec servidor ..., nsenter no script)
+    hostname: servidor
+    networks:
+      interna:
+        ipv4_address: 192.168.60.5
+    sysctls:
+      - net.ipv4.tcp_syncookies=0           # como no TP2: sem SYN cookies o SYN flood tem efeito
+                                            # quando a defesa da firewall está desligada
+    dns:
+      - 127.0.0.1                           # DNS sem saída: o telnetd faz uma pesquisa DNS inversa do IP
+                                            # do cliente; sem isto, o servidor enviava UDP/53 para o DNS da
+                                            # VM (10.0.2.3) através da firewall (falso alarme de egress)
+    # Sem cap_add: o servidor não precisa de privilégios extra.
+    # A rota default via 192.168.60.11 é posta pelo script pós-arranque (nsenter, a partir do host).
+    # Sem "ports:": o nginx e o telnet não são publicados no host; só se chega lá pela firewall.
+
+  # Firewall: router entre as 3 redes; todo o tráfego externo <-> interno passa pela NFQUEUE.
+  firewall:
+    build: ./firewall
+    image: tp4/firewall
+    container_name: firewall
+    hostname: firewall
+    cap_add:
+      - NET_ADMIN                           # iptables, renomear interfaces, rotas
+      - NET_RAW                             # Scapy (enviar pacotes, ex.: RST para terminar sessões)
+    sysctls:
+      - net.ipv4.ip_forward=1               # funciona como router
+      - net.ipv4.conf.all.rp_filter=0       # o uRPF é feito (e registado) pelo nosso código
+      - net.ipv4.conf.default.rp_filter=0
+      - net.ipv4.conf.all.send_redirects=0  # não ensinar aos clientes um caminho que contorne a firewall
+      - net.ipv4.conf.default.send_redirects=0
+    networks:
+      externa:
+        ipv4_address: 10.9.0.11
+      interna:
+        ipv4_address: 192.168.60.11
+      monitorizacao:
+        ipv4_address: 172.20.0.11
+    environment:
+      - QUEUE_NUM=0
+      - SERVER_IP=192.168.60.5
+      - PROBE_IP=172.20.0.7
+      - EVENTOS=/var/log/firewall/eventos.jsonl
+    volumes:
+      - ./firewall/src:/opt/firewall:ro     # código Python: editar e "docker restart firewall"
+      - firewall-eventos:/var/log/firewall  # eventos JSON (lidos pelo enviador)
+
+  # Cliente legítimo: na rede externa, ao lado do atacante; tráfego normal para o servidor.
+  cliente:
+    build: ./cliente
+    image: tp4/cliente
+    container_name: cliente
+    hostname: cliente
+    networks:
+      externa:
+        ipv4_address: 10.9.0.5
+    # Sem cap_add: a rota para 192.168.60.0/24 via 10.9.0.11 é posta pelo script pós-arranque (nsenter).
+
+  # Atacante: na rede externa, na mesma LAN do cliente (br-ext em modo hub).
+  atacante:
+    build: ./atacante
+    image: tp4/atacante
+    container_name: atacante
+    hostname: atacante
+    cap_add:
+      - NET_RAW                             # Scapy: enviar pacotes forjados e fazer sniffing
+      - NET_ADMIN                           # mudar o próprio MAC (testes com MAC forjado)
+    networks:
+      externa:
+        ipv4_address: 10.9.0.105
+    volumes:
+      - ./atacante/ataques:/opt/ataques     # scripts de ataque (editar sem rebuild)
+    # A rota para 192.168.60.0/24 via 10.9.0.11 é posta pelo script pós-arranque.
+
+  # Loki: guarda os eventos da firewall (e do probe) e responde às queries do Grafana.
+  loki:
+    build: ./monitorizacao/loki
+    image: tp4/loki
+    container_name: loki
+    hostname: loki
+    networks:
+      monitorizacao:
+        ipv4_address: 172.20.0.5
+    volumes:
+      - loki-dados:/loki                    # volume Docker (não a pasta partilhada): os logs sobrevivem a "down"/"up"
+    # Sem "ports:": o Loki só é acessível na rede de monitorização.
+
+  # Grafana: dashboards e alertas, a partir dos dados do Loki.
+  grafana:
+    build: ./monitorizacao/grafana
+    image: tp4/grafana
+    container_name: grafana
+    hostname: grafana
+    depends_on:
+      - loki
+    networks:
+      monitorizacao:
+        ipv4_address: 172.20.0.6
+    ports:
+      - "127.0.0.1:3000:3000"               # só acessível a partir da própria VM (browser -> 127.0.0.1:3000)
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}   # definir no .env
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false          # não enviar estatísticas para fora
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      - GF_NEWS_NEWS_FEED_ENABLED=false               # sem o painel "Latest from the blog"
+    volumes:
+      - grafana-dados:/var/lib/grafana      # dashboards e definições criados na interface
+
+  # Enviador: sidecar da firewall (Python). Lê o ficheiro de eventos e envia-o para o Loki.
+  # (Substitui o Grafana Alloy, que não arranca com o Docker da VM SEED: seccomp bloqueia clone3.)
+  enviador:
+    image: python:3.11-alpine
+    container_name: enviador
+    network_mode: "service:firewall"        # partilha a rede da firewall: sai pela eth-mon, sem IP próprio
+    depends_on:
+      - firewall
+      - loki
+    environment:
+      - EVENTOS=/var/log/firewall/eventos.jsonl
+      - POSICAO=/var/lib/enviador/posicao
+      - LOKI_URL=http://172.20.0.5:3100
+    volumes:
+      - ./monitorizacao/enviador:/opt/enviador:ro
+      - firewall-eventos:/var/log/firewall:ro   # o mesmo volume onde a firewall escreve
+      - enviador-dados:/var/lib/enviador        # posição já enviada (não duplica nem perde após reinício)
+    command: ["python3", "-u", "/opt/enviador/enviador.py"]
+
+  # Probe: testa de X em X s se o nginx, o telnet, o Loki e o Grafana estão up; envia para o Loki.
+  probe:
+    image: python:3.11-alpine
+    container_name: probe
+    hostname: probe
+    depends_on:
+      - loki
+    networks:
+      monitorizacao:
+        ipv4_address: 172.20.0.7              # o único IP com exceção na firewall (só :80 e :23 do servidor)
+    environment:
+      - INTERVALO=5
+      - TIMEOUT=3
+      - SERVIDOR=192.168.60.5
+      - LOKI_URL=http://172.20.0.5:3100
+      - GRAFANA_URL=http://172.20.0.6:3000
+    volumes:
+      - ./monitorizacao/probe:/opt/probe:ro
+    command: ["python3", "-u", "/opt/probe/probe.py"]
+    # A rota para 192.168.60.0/24 via 172.20.0.11 é posta pelo script pós-arranque.
+
+volumes:
+  loki-dados:
+  grafana-dados:
+  firewall-eventos:
+  enviador-dados:
+
+networks:
+
+  # Zona EXTERNA (não confiável): atacante, cliente legítimo e eth-ext da firewall.
+  externa:
+    driver: bridge
+    internal: true                          # sem NAT nem saída para a Internet
+    driver_opts:
+      com.docker.network.bridge.name: br-ext   # nome fixo, para o "ageing_time 0" (modo hub)
+    ipam:
+      config:
+        - subnet: 10.9.0.0/24
+          gateway: 10.9.0.1                 # IP do host nesta bridge (next hop falso do ping 1.2.3.4)
+
+  # Zona INTERNA (protegida): servidor e eth-int da firewall.
+  interna:
+    driver: bridge
+    internal: true                          # o servidor só sai pela firewall
+    driver_opts:
+      com.docker.network.bridge.name: br-int
+    ipam:
+      config:
+        - subnet: 192.168.60.0/24
+          gateway: 192.168.60.1             # existe no host, mas não é usado
+
+  # Zona de MONITORIZAÇÃO: Loki, Grafana, probe e eth-mon da firewall.
+  monitorizacao:
+    driver: bridge
+    # NÃO é internal: o Docker não publica portas (Grafana 127.0.0.1:3000) em redes internas
+    driver_opts:
+      com.docker.network.bridge.name: br-mon
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+          gateway: 172.20.0.1

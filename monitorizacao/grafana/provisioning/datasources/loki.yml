@@ -1,0 +1,12 @@
+# Provisioning: o Grafana cria esta fonte de dados sozinho ao arrancar
+# (não é preciso configurá-la à mão na interface web).
+apiVersion: 1
+
+datasources:
+  - name: Loki
+    uid: loki                  # identificador fixo (os dashboards vão referi-lo)
+    type: loki
+    access: proxy              # é o servidor Grafana que fala com o Loki, não o browser
+    url: http://172.20.0.5:3100
+    isDefault: true
+    editable: false

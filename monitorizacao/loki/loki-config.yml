@@ -1,0 +1,35 @@
+# Loki: base de dados de logs (modo "monolítico": um só processo, guarda em disco local).
+# Baseado no loki-docker-config.yaml oficial da versão 3.3.2.
+
+auth_enabled: false            # sem multi-tenant nem autenticação (lab isolado)
+
+server:
+  http_listen_port: 3100       # API: o Alloy faz push aqui, o Grafana faz queries aqui
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki           # onde guarda tudo (volume loki-dados no compose)
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1        # uma só cópia (não há cluster)
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb              # formato do índice (o recomendado no Loki 3)
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h            # um índice novo por dia
+
+limits_config:
+  reject_old_samples: false    # aceitar eventos antigos (ex.: reenviados pelo Alloy depois de o Loki ter estado em baixo)
+
+analytics:
+  reporting_enabled: false     # não enviar estatísticas de uso para a Grafana Labs

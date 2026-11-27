@@ -19,7 +19,7 @@ Diagramas: `topologia_simplificada.md` (apresentação) e `topologia.md` (comple
 Rede externa 10.9.0.0/24 (br-ext, modo hub, internal)
   [Atacante .105]  [Cliente legítimo .5]
             \        /
-        eth-ext .11 [Firewall + sidecar Alloy] eth-int .11 -- Rede interna 192.168.60.0/24 (br-int, internal) -- [Servidor .5: nginx :80 + telnet :23]
+        eth-ext .11 [Firewall + sidecar enviador] eth-int .11 -- Rede interna 192.168.60.0/24 (br-int, internal) -- [Servidor .5: nginx :80 + telnet :23]
                          |
                     eth-mon .11 -- Rede de monitorização 172.20.0.0/24 (br-mon) -- [Loki] [Grafana :3000] [Probe]
 ```
@@ -32,7 +32,7 @@ Rede externa 10.9.0.0/24 (br-ext, modo hub, internal)
 - **Sniff-and-then-Spoof:** o servidor faz `ping 1.2.3.4` (caso do TP1); a firewall usa `default via 10.9.0.1` (next hop falso, sem NAT); o hub espalha o pedido e o atacante vê-o. Não usar um 10.9.0.x inexistente (sem resposta ARP, o pedido nunca sai).
 - O servidor **não inicia ligações para fora** (egress default deny), exceto a whitelist (ICMP echo para 1.2.3.4).
 - **Firewall:** sysctls `ip_forward=1`, `rp_filter=0` (o uRPF é feito e registado pelo nosso código), `send_redirects=0`; capabilities `NET_ADMIN`, `NET_RAW`. NFQUEUE em PREROUTING (TTL baixo, traceroute) e FORWARD (resto).
-- **Telemetria:** a firewall escreve eventos JSON lines num ficheiro; o **Grafana Alloy**, como sidecar da firewall (`network_mode: service:firewall`), envia-os ao Loki pela eth-mon. Se o Loki cair, os eventos ficam no ficheiro e são reenviados.
+- **Telemetria:** a firewall escreve eventos JSON lines num ficheiro; um **enviador próprio em Python**, como sidecar da firewall (`network_mode: service:firewall`), envia-os ao Loki pela eth-mon (o Grafana Alloy foi descartado: não arranca com o Docker da VM SEED, cujo seccomp bloqueia a syscall `clone3`). Se o Loki cair, os eventos ficam no ficheiro e são reenviados.
 - **Estado dos serviços:** **probe nosso** na rede de monitorização. Testa nginx :80 e telnet :23 através da firewall (exceção explícita: só o IP do probe, só para 192.168.60.5:80/23), e o Loki/Grafana localmente. Envia o resultado (`service_status`, up/down, latência) diretamente ao Loki. Prometheus + blackbox exporter ficam como extra opcional.
 - **Gestão:** host com `docker compose`, scripts de teste e `docker exec` (não passa pela rede).
 

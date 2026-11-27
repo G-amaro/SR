@@ -12,21 +12,22 @@ flowchart LR
         CLI --- SW
     end
 
-    FW["<b>FIREWALL</b><br/>Python + NFQUEUE<br/>+ Alloy (envia os logs)<br/>10.9.0.11 · 192.168.60.11 · 172.20.0.11"]
+    FW["<b>FIREWALL</b><br/>Python + NFQUEUE<br/>+ enviador (envia os logs)<br/>10.9.0.11 · 192.168.60.11 · 172.20.0.11"]
 
     subgraph INT["Rede interna · 192.168.60.0/24 (protegida)"]
         SRV["Servidor<br/>192.168.60.5<br/>nginx :80 · telnet :23"]
     end
 
     subgraph MON["Rede de monitorização · 172.20.0.0/24"]
-        STK["Loki → Grafana :3000"]
+        STK["Loki → Grafana :3000<br/>+ probe de serviços"]
     end
 
     HOST["Host (gestão)"]
 
     SW ==>|"tráfego normal e ataques"| FW
     FW ==>|"só o que é permitido"| SRV
-    FW -->|"eventos JSON (Alloy, pela eth-mon)"| STK
+    STK ==>|"probe: nginx e telnet estão up?"| FW
+    FW -->|"eventos JSON (enviador, pela eth-mon)"| STK
     HOST -.->|"browser 127.0.0.1:3000"| STK
     ATK -.->|"sniffing: não passa pela firewall"| CLI
 ```
