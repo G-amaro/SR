@@ -1,104 +1,104 @@
 #!/usr/bin/env python3
-"""Firewall TP4 - versão 0: aceita tudo e regista cada pacote como evento JSON.
+"""Firewall TP4: lê cada pacote da NFQUEUE, decide e regista o evento.
 
-Serve para testar o encaminhamento (passo 7) e o caminho dos eventos até ao Grafana
-(firewall -> ficheiro JSON -> Alloy -> Loki -> Grafana).
-A lógica de decisão (drop, reject, rate limit, temp block) vem nos passos seguintes.
+Caminho de um pacote (função tratar):
+  1. temp block: a origem está bloqueada?        -> acoes.py
+  2. detetores dos ataques (passos 12 a 17)      -> detetores/
+  3. política base: deny por defeito             -> politica.py
+  4. aplicar a decisão e registar o evento       -> eventos.py
 
-Formato do evento: uma linha JSON por evento (JSON lines), com os campos da secção 6.2
-do enunciado: time, attack, traffic, decision, reason, counters, outcome.
+Em paralelo, o ciclo periódico (de RESUMO_INTERVALO em RESUMO_INTERVALO segundos)
+escreve o resumo do tráfego permitido e os bloqueios agregados, e limpa as tabelas.
+
+Caminho dos eventos: firewall -> /var/log/firewall/eventos.jsonl -> enviador -> Loki -> Grafana.
+Parâmetros: config.py.
 """
-import ipaddress
-import json
-import os
-import socket
-from datetime import datetime, timezone
+import threading
+import time
 
 from netfilterqueue import NetfilterQueue
-from scapy.all import IP, TCP, UDP, ICMP
+from scapy.all import IP
 
-QUEUE_NUM = int(os.environ.get("QUEUE_NUM", "0"))
-FICHEIRO_EVENTOS = os.environ.get("EVENTOS", "/var/log/firewall/eventos.jsonl")
-
-REDE_EXT = ipaddress.ip_network("10.9.0.0/24")
-REDE_INT = ipaddress.ip_network("192.168.60.0/24")
-PROTOS = {1: "icmp", 6: "tcp", 17: "udp"}
-
-contadores = {"pacotes": 0, "bytes": 0}
-eventos = open(FICHEIRO_EVENTOS, "a", buffering=1)  # buffering=1: escreve linha a linha
-
-
-def agora():
-    """Timestamp ISO 8601 em UTC, com microssegundos (fuso explícito: +00:00)."""
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+import eventos
+from acoes import bloqueado, contar_negado, limpar_bloqueios, rejeitar
+from config import FICHEIRO_EVENTOS, LOG_PERMITIDOS, QUEUE_NUM, RESUMO_INTERVALO
+from detetores import DETETORES
+from eventos import (contar_permitido, emitir_bloqueios_agregados, emitir_resumo, lock,
+                     registar, registar_bloqueio, trafego)
+from ligacoes import limpar_expirados
+from politica import MOTIVOS_SEM_CONTAGEM, politica
 
 
-def nome_interface(indice):
-    try:
-        return socket.if_indextoname(indice) if indice else None
-    except OSError:
-        return None
+def decidir(pkt, ip, t):
+    """Devolve (decisão, motivo, severidade, ataque) para um pacote."""
+    b = bloqueado(t)
+    if b:
+        return ("temp_block", f"origem bloqueada: {b['motivo']}", "baixo", b["attack"])
 
+    for analisar in DETETORES:
+        resultado = analisar(pkt, ip, t)
+        if resultado is not None:
+            return resultado
 
-def direcao(src, dst):
-    s, d = ipaddress.ip_address(src), ipaddress.ip_address(dst)
-    if s in REDE_EXT and d in REDE_INT:
-        return "entrada"   # externa -> interna
-    if s in REDE_INT and d not in REDE_INT:
-        return "saida"     # interna -> fora
-    return "outra"
-
-
-def registar(evento):
-    eventos.write(json.dumps(evento, ensure_ascii=False) + "\n")
+    decisao, motivo, sev = politica(pkt, ip, t)
+    # Só conta para o temp block o que viola a política (portas, protocolos).
+    if decisao == "drop" and motivo not in MOTIVOS_SEM_CONTAGEM:
+        contar_negado(t)
+    return (decisao, motivo, sev, "none")
 
 
 def tratar(pkt):
-    ip = IP(pkt.get_payload())
-    contadores["pacotes"] += 1
-    contadores["bytes"] += len(ip)
+    """Chamada pelo NetfilterQueue para cada pacote da fila."""
+    try:
+        ip = IP(pkt.get_payload())
+        t = trafego(pkt, ip)
+        with lock:
+            decisao, motivo, sev, ataque = decidir(pkt, ip, t)
+    except Exception as e:
+        # Fail-closed também no código: um pacote que não conseguimos analisar não passa.
+        print(f"[firewall] erro ao tratar pacote: {e!r}", flush=True)
+        pkt.drop()
+        return
 
-    mac = pkt.get_hw()
-    sport = dport = None
-    flags = None
-    if ip.haslayer(TCP):
-        sport, dport, flags = ip[TCP].sport, ip[TCP].dport, str(ip[TCP].flags)
-    elif ip.haslayer(UDP):
-        sport, dport = ip[UDP].sport, ip[UDP].dport
+    if decisao == "allow":
+        pkt.accept()
+        contar_permitido(t, len(ip))
+        if LOG_PERMITIDOS:
+            registar("decision", "permitido pela política", traffic=t, decision="allow")
+        return
 
-    registar({
-        "time": agora(),
-        "event_type": "decision",            # decision | detection | action | service_status
-        "attack": "none",                    # rótulo do ataque/ensaio (ainda não há detetores)
-        "traffic": {
-            "src": ip.src, "dst": ip.dst,
-            "proto": PROTOS.get(ip.proto, str(ip.proto)),
-            "sport": sport, "dport": dport, "tcp_flags": flags,
-            "ttl": ip.ttl,
-            "src_mac": mac[:6].hex(":") if mac else None,
-            "in_iface": nome_interface(getattr(pkt, "indev", 0)),
-            "out_iface": nome_interface(getattr(pkt, "outdev", 0)),
-            "direction": direcao(ip.src, ip.dst),
-        },
-        "decision": "allow",
-        "reason": "v0: aceitar tudo",
-        "severity": "info",
-        "counters": dict(contadores),
-        "outcome": "benign",
-    })
-    pkt.accept()
+    pkt.drop()
+    if decisao == "reject":
+        rejeitar(ip, t)
+    registar_bloqueio(t, decisao, motivo, attack=ataque, severity=sev)
+
+
+def ciclo_periodico():
+    """A cada RESUMO_INTERVALO: resumo do permitido, bloqueios agregados e limpeza das tabelas."""
+    proximo = time.monotonic() + RESUMO_INTERVALO
+    while True:
+        time.sleep(max(0, proximo - time.monotonic()))
+        proximo += RESUMO_INTERVALO   # sem deriva: as janelas ficam sempre com a mesma duração
+        for passo in (emitir_resumo, emitir_bloqueios_agregados, limpar_expirados, limpar_bloqueios):
+            try:
+                passo()
+            except Exception as e:
+                print(f"[firewall] erro em {passo.__name__}: {e!r}", flush=True)
 
 
 def main():
+    threading.Thread(target=ciclo_periodico, daemon=True).start()
     nfq = NetfilterQueue()
     nfq.bind(QUEUE_NUM, tratar)
-    print(f"[firewall] à escuta na NFQUEUE {QUEUE_NUM} (modo: aceitar tudo)", flush=True)
-    print(f"[firewall] eventos em {FICHEIRO_EVENTOS}", flush=True)
+    print(f"[firewall] à escuta na NFQUEUE {QUEUE_NUM} (política base: deny por defeito)", flush=True)
+    print(f"[firewall] eventos em {FICHEIRO_EVENTOS}; resumo a cada {RESUMO_INTERVALO:g} s", flush=True)
     try:
         nfq.run()
     finally:
         nfq.unbind()
-        eventos.close()
+        emitir_resumo()   # não perder a última janela ao parar
+        emitir_bloqueios_agregados()
+        eventos.fechar()
 
 
 if __name__ == "__main__":

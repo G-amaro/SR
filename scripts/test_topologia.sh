@@ -6,8 +6,8 @@
 #   sudo ./scripts/test_topologia.sh
 #
 # Termina com código 0 se todos os testes passarem, ou com o número de falhas.
-# Nota: os testes de conectividade assumem a firewall na versão 0 (aceita tudo o que
-# vai para a NFQUEUE). Com a política final, o ping do cliente pode passar a ser bloqueado.
+# Nota: os testes de conectividade só usam o que a política base permite
+# (HTTP :80, telnet :23 e ping ao servidor).
 
 SERVIDOR=192.168.60.5
 LOKI=172.20.0.5
@@ -86,7 +86,7 @@ testar "probe    -> servidor HTTP :80 (exceção)"    contem probe "TP4" wget -q
 testar "firewall -> Loki :3100 (pela eth-mon)"      tcp firewall "$LOKI" 3100
 testar "host     -> Loki /ready"                    sh -c "curl -s --max-time 3 http://$LOKI:3100/ready | grep -q ready"
 testar "host     -> Grafana 127.0.0.1:3000"         sh -c "curl -s --max-time 3 http://127.0.0.1:3000/api/health | grep -q ok"
-sleep 1
+sleep 6   # o tráfego permitido só aparece no resumo, de 5 em 5 s
 EVENTOS_DEPOIS=$(docker exec firewall sh -c 'wc -l < /var/log/firewall/eventos.jsonl' 2>/dev/null)
 testar "firewall registou os pacotes do cliente (eventos JSON)" test "${EVENTOS_DEPOIS:-0}" -gt "${EVENTOS_ANTES:-0}"
 

@@ -1,0 +1,12 @@
+# Provisioning: o Grafana carrega sozinho, ao arrancar, os dashboards JSON desta pasta
+# (como faz com a fonte de dados Loki). Assim o dashboard faz parte do repositório.
+apiVersion: 1
+
+providers:
+  - name: tp4
+    folder: TP4                  # pasta onde aparece no menu Dashboards
+    type: file
+    disableDeletion: true        # não se apaga por engano na interface
+    allowUiUpdates: true         # pode-se mexer na interface, mas para ficar é preciso exportar o JSON para aqui
+    options:
+      path: /etc/grafana/provisioning/dashboards   # só lê os ficheiros .json

@@ -68,6 +68,9 @@ services:
       externa:
         ipv4_address: 10.9.0.5
     # Sem cap_add: a rota para 192.168.60.0/24 via 10.9.0.11 é posta pelo script pós-arranque (nsenter).
+    volumes:
+      - ./cliente/gerador:/opt/gerador:ro   # gerador de tráfego legítimo (passo 11): editar sem rebuild
+      - ./resultados:/opt/resultados        # medições (baseline, com e sem defesa) ficam no repositório
 
   # Atacante: na rede externa, na mesma LAN do cliente (br-ext em modo hub).
   atacante:
@@ -119,6 +122,7 @@ services:
       - GF_ANALYTICS_CHECK_FOR_UPDATES=false
       - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
       - GF_NEWS_NEWS_FEED_ENABLED=false               # sem o painel "Latest from the blog"
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/provisioning/dashboards/tp4-firewall.json   # abre logo no dashboard da firewall
     volumes:
       - grafana-dados:/var/lib/grafana      # dashboards e definições criados na interface
 

@@ -17,22 +17,32 @@ Topologia completa em [`topologia.md`](topologia.md); versão curta em [`topolog
 │   ├── enviador/          # enviador.py (ficheiro de eventos da firewall -> Loki)
 │   ├── probe/             # probe.py (estado do nginx, telnet, Loki e Grafana)
 │   ├── loki/              # Dockerfile + loki-config.yml
-│   └── grafana/           # Dockerfile + provisioning/ (fonte de dados Loki)
+│   └── grafana/           # Dockerfile + provisioning/ (fonte de dados Loki e dashboard tp4-firewall.json)
 ├── scripts/
 │   ├── pos_arranque.sh    # corre no host depois de cada "up" (sudo)
+│   ├── medir.sh           # corre o gerador no cliente N vezes e junta os resultados
 │   └── test_topologia.sh  # testa containers, rotas, conectividade e isolamento (sudo)
 ├── atacante/              # atacante (Scapy, tcpdump, nc, traceroute)
 │   ├── Dockerfile
 │   └── ataques/           # scripts de ataque (montado em /opt/ataques)
 ├── cliente/               # cliente legítimo (curl, telnet)
-│   └── Dockerfile
+│   ├── Dockerfile
+│   └── gerador/           # trafego_legitimo.py: HTTP + logins telnet, mede M1/M2 (montado em /opt/gerador)
+├── resultados/            # medições do gerador (baseline, com e sem defesa)
 ├── servidor/              # nginx :80 + telnet :23 (imagem SEED)
 │   ├── Dockerfile
 │   └── html/index.html
 └── firewall/              # firewall (Python + Scapy + NFQUEUE)
     ├── Dockerfile
     ├── start.sh           # interfaces, rota default, regras iptables; depois lança o Python
-    └── src/firewall.py    # lógica da firewall (montado como volume, não precisa de rebuild)
+    └── src/               # código Python (montado como volume, não precisa de rebuild)
+        ├── firewall.py    # loop principal: caminho de cada pacote e ciclo de 5 em 5 s
+        ├── config.py      # parâmetros (lidos do ambiente) e constantes
+        ├── eventos.py     # escrita dos eventos JSON, resumo e bloqueios agregados
+        ├── ligacoes.py    # seguimento de ligações (tabela em memória)
+        ├── acoes.py       # rate limit, temp block e reject
+        ├── politica.py    # política base (deny por defeito)
+        └── detetores/     # um ficheiro por ataque (passos 12 a 17)
 ```
 
 ## Requisitos
@@ -179,10 +189,15 @@ No Grafana (Explore, fonte Loki, modo Code):
 | Query | Mostra |
 |---|---|
 | `{job="firewall"}` | todos os eventos da firewall |
-| `{job="firewall", decision="allow"}` | só os pacotes permitidos |
-| `{job="firewall"} \| json \| traffic_src="10.9.0.5"` | filtra por um campo do JSON |
-| `sum by (decision) (count_over_time({job="firewall"}[1m]))` | eventos por minuto, por decisão |
+| `{job="firewall", decision="allow"}` | resumos do tráfego permitido (um de 5 em 5 s) |
+| `sum by (decision) (sum_over_time({job="firewall", event_type="decision"} \| json pacotes="counters.pacotes" \| unwrap pacotes \| __error__="" [1m]))` | pacotes por decisão no último minuto (`counters.pacotes` = quantos pacotes cada evento representa) |
+| `{job="firewall", decision=~"drop\|reject\|rate_limit\|temp_block"}` | um evento por cada pacote bloqueado |
+| `{job="firewall", event_type=~"detection\|action"}` | deteções e ações |
+| `{job="firewall"} \| json \| traffic_src="10.9.0.105"` | filtra por um campo do JSON (só eventos com traffic) |
 | `{job="probe", service="nginx"}` | estado do nginx ao longo do tempo |
+
+O tráfego permitido **não** gera um evento por pacote, só o resumo periódico (`RESUMO_INTERVALO`, 5 s por omissão).
+Para depurar, `LOG_PERMITIDOS=1` no ambiente da firewall volta a registar cada pacote permitido (não usar com ataques de débito).
 
 **Atenção:** o enviador usa a rede da firewall. Se a firewall for reiniciada, reiniciar também o enviador
 (e voltar a correr o script pós-arranque): `docker restart firewall enviador && sudo ./scripts/pos_arranque.sh`.
@@ -198,6 +213,85 @@ sudo ./scripts/pos_arranque.sh
 
 Só é preciso `docker-compose up -d --build firewall` se mudar o `Dockerfile` ou o `start.sh`.
 
+## Dashboard no Grafana (passo 9)
+
+O dashboard **TP4 Firewall** é carregado sozinho a partir de
+`monitorizacao/grafana/provisioning/dashboards/tp4-firewall.json` e é a página inicial do Grafana.
+Como o provisioning é copiado para dentro da imagem, depois de mudar estes ficheiros é preciso reconstruir:
+
+```bash
+docker-compose up -d --build grafana
+docker restart probe                     # o probe passou a enviar também "up": 1/0
+```
+
+| Painel | O que mostra |
+|---|---|
+| Estado dos serviços | UP/DOWN do nginx, telnet, Loki e Grafana (DOWN se o probe falhou nos últimos 30 s) |
+| Pacotes por decisão no período | totais de allow, drop, reject, rate_limit e temp_block no intervalo escolhido |
+| Pacotes permitidos e bloqueados | a mesma coisa ao longo do tempo (janelas de 30 s) |
+| Top 10 IPs bloqueados | quem foi mais bloqueado no período |
+| Latência dos serviços | tempo de resposta do nginx e do telnet medido pelo probe |
+| Ligações TCP novas aceites | SYNs que passaram (referência para o SYN flood) |
+| Deteções e ações | início/fim de bloqueios temporários e, depois, as deteções |
+| Últimos pacotes bloqueados | um por linha: decisão, origem -> destino, motivo |
+
+Para ver o dashboard a mexer: correr os comandos de "Testar a política base" e abrir `http://127.0.0.1:3000`.
+Mudanças feitas na interface ficam até o container ser recriado; para as guardar, **Export > Export as JSON**
+e substituir o `tp4-firewall.json`.
+
+## Medir a baseline (passo 11)
+
+O gerador (`cliente/gerador/trafego_legitimo.py`) corre no cliente e usa o serviço como um utilizador normal,
+através da firewall: um pedido HTTP por segundo e um login telnet completo (`seed`/`dees`) a cada 30 s.
+
+- **M1**: % de pedidos HTTP com resposta 200 e a página TP4.
+- **M2**: tempo de resposta HTTP (média, mediana e p95).
+- **Telnet**: % de logins com sucesso, tempo da ligação TCP e do login completo, **à parte**:
+  o login tem um atraso de ~10 s do lado do servidor, que não pode entrar no M2.
+
+Na primeira vez (o cliente passa a montar o gerador e a pasta `resultados/`):
+
+```bash
+docker-compose up -d cliente
+sudo ./scripts/pos_arranque.sh          # o cliente foi recriado e perdeu a rota
+```
+
+Medir a baseline (3 repetições de 5 minutos, sem ataques a correr, ~15 min):
+
+```bash
+./scripts/medir.sh baseline
+```
+
+No fim aparece o resumo das 3 repetições juntas, e fica em `resultados/baseline_resumo.json`.
+O mesmo script serve para os testes de cada ataque, por exemplo `./scripts/medir.sh syn_sem_defesa 3 120`
+enquanto o ataque corre noutro terminal. Comparar sempre com a baseline (Stopped / Reduced / Detected only / Not detected).
+
+## Testar a política base (passo 10)
+
+Depois de `docker restart firewall enviador && sudo ./scripts/pos_arranque.sh`:
+
+```bash
+# permitido: HTTP, telnet e ping do cliente para o servidor
+docker exec cliente curl -s --max-time 5 http://192.168.60.5/           # página TP4
+docker exec cliente ping -c 3 192.168.60.5                              # 3 respostas
+
+# deny por defeito: porta fora da lista -> drop (fica pendurado até ao timeout)
+docker exec cliente timeout 3 bash -c "</dev/tcp/192.168.60.5/22"; echo "saída: $?"   # 124 = timeout
+
+# temp block: um varrimento de portas a partir do atacante (> DENY_MAX negados em DENY_JANELA s)
+docker exec atacante bash -c 'for p in $(seq 1 30); do timeout 0.2 bash -c "</dev/tcp/192.168.60.5/$p"; done'
+docker exec atacante curl -s --max-time 3 http://192.168.60.5/ || echo "bloqueado (DENY_BLOCK_DUR s)"
+
+# reject: ligação nova a partir do servidor (como uma reverse shell) -> recusada logo, sem esperar
+docker exec servidor timeout 3 bash -c "</dev/tcp/10.9.0.105/9090"; echo "saída: $?"   # 1 = "Connection refused"
+
+docker exec firewall tail -n 20 /var/log/firewall/eventos.jsonl
+```
+
+No Grafana: `{job="firewall", event_type="action"}` mostra o início e o fim do bloqueio temporário.
+Os parâmetros (`LIG_NOVAS_TAXA`, `ICMP_TAXA`, `DENY_MAX`, `DENY_BLOCK_DUR`, `LOG_BLOQ_MAX`, ...) estão em `firewall/src/config.py`
+e podem ser mudados no `environment:` da firewall no `docker-compose.yml`.
+
 ## Problemas conhecidos
 
 | Sintoma | Causa | Solução |
@@ -207,7 +301,7 @@ Só é preciso `docker-compose up -d --build firewall` se mudar o `Dockerfile` o
 | Redes com nome `projeto_...` em vez de `tp4_...` | falta o ficheiro `.env` na raiz | copiar o `.env` (confirmar com `ls -a`) |
 | `No chain/target/match by that name` no `docker logs firewall` | módulo NFQUEUE não carregado no kernel da VM | `sudo modprobe nfnetlink_queue xt_NFQUEUE` e `docker restart firewall` |
 | Aviso `Some networks were defined but are not used` | só parte dos containers arrancou | normal; desaparece com o lab completo |
-| `can't open file '/opt/firewall/firewall.py'` e a firewall não aparece no `docker ps` | falta `firewall/src/firewall.py` no repositório (o Docker monta uma pasta vazia) | pôr o ficheiro em `firewall/src/` e `docker start firewall` |
+| `can't open file '/opt/firewall/firewall.py'` e a firewall não aparece no `docker ps` | falta `firewall/src/firewall.py` no repositório (o Docker monta uma pasta vazia) | copiar a pasta `firewall/src/` inteira (todos os `.py` e `detetores/`) e `docker start firewall` |
 | `curl` do cliente fica pendurado e a firewall não mostra pacotes | o iptables do host (regras do Docker para redes `internal`) descarta o tráfego dentro da br-ext/br-int | correr `sudo ./scripts/pos_arranque.sh` (acrescenta as regras na chain DOCKER-USER) |
 | `curl` devolve `403 Forbidden` (nginx) | o `index.html` veio da pasta partilhada sem permissão de leitura para o nginx | o Dockerfile já faz `chmod 644`; `docker-compose up -d --build servidor` e `sudo ./scripts/pos_arranque.sh` |
 | Grafana mostra `failed to load its application files` | Firefox da VM SEED demasiado antigo para o Grafana 11 | `sudo apt update && sudo apt install --only-upgrade firefox`, fechar e reabrir o Firefox |

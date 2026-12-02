@@ -97,6 +97,25 @@ Rede externa 10.9.0.0/24 (br-ext, modo hub, internal)
 - Linha B (confirma): TTLs crescentes da mesma origem em TRACE_WIN s, ou UDP 33434-33534 com TTL baixo -> alerta baixo (reconhecimento); opcional temp block / rate limit (TRACE_BLOCK_DUR).
 - Sucesso: N traceroutes (UDP, `-I` ICMP, TCP) ao servidor; M1 = nº de vezes em que o IP da firewall aparece. Stopped = 0.
 
+## Baseline (passo 11, medida a 2026-12-02)
+
+`./scripts/medir.sh baseline`: 3 repetições de 300 s, sem ataques, com a política base ativa.
+Cliente 10.9.0.5 através da firewall: HTTP a cada 1 s, login telnet completo a cada 30 s.
+
+| Repetição | M1 HTTP sucesso | M2 média | M2 mediana | M2 p95 | Telnet sucesso | Ligação TCP | Login completo |
+|---|---|---|---|---|---|---|---|
+| 1 | 100% (300) | 9,5 ms | 10,8 ms | 17,0 ms | 100% (10) | 4,9 ms | 10 106 ms |
+| 2 | 100% (300) | 12,1 ms | 12,1 ms | 17,8 ms | 100% (10) | 4,3 ms | 10 172 ms |
+| 3 | 100% (300) | 13,7 ms | 13,2 ms | 20,4 ms | 100% (10) | 6,0 ms | 10 179 ms |
+| **Juntas** | **100% (900)** | **11,8 ms** | **12,1 ms** | **18,9 ms** | **100% (30)** | **5,0 ms** | **10 153 ms** |
+
+- O login telnet demora ~10,1 s do lado do servidor (a ligação TCP só 5 ms): medido à parte, fora do M2.
+- Tráfego do cliente: ~1 ligação TCP nova por segundo e ~10 pacotes/s (painéis do Grafana). Os limites
+  provisórios ficam muito acima (`LIG_NOVAS_TAXA`=20/s, `DENY_MAX`=20 em 10 s): não foram alterados.
+- Referências para a medida de sucesso de cada ataque: **Stopped** se M1 >= 90% (>= 90 pedidos em cada 100)
+  e M2 médio <= 2x a baseline (<= 23,6 ms); valores abaixo disto com a defesa melhores do que sem defesa: **Reduced**.
+- Resultados brutos em `resultados/baseline_*.jsonl` e `resultados/baseline_resumo.json`.
+
 ## Regras transversais
 - Termos do enunciado: drop / reject / rate limit / temp block. **Reject nunca** quando o IP de origem pode ser forjado.
 - Bloqueios por **MAC** quando o IP pertence à vítima.

@@ -54,6 +54,7 @@ def testar(nome, teste):
         "event_type": "service_status",
         "service": nome,
         "status": "up" if ok else "down",
+        "up": 1 if ok else 0,           # o mesmo em número, para o Grafana poder fazer contas
         "latency_ms": round((time.monotonic() - inicio) * 1000, 1),
         "error": erro,
     }

@@ -5,10 +5,12 @@
 2. **MAC forjável.** O atacante pode forjar o MAC (Scapy `Ether(src=...)`, `macchanger`). Testar cada ataque com o MAC verdadeiro e com o MAC forjado, e reportar o resultado real.
 3. **TTL e IP ID fracos.** O TTL pouco distingue no lab (ambos Linux, mesma rede). O IP ID depende da ferramenta (o Scapy usa id=1 por omissão); um atacante cuidadoso imita-o.
 4. **Tráfego que não atravessa a firewall.** Tudo o que acontece entre hosts da mesma rede externa (cliente e atacante) é invisível: sniffing, sniff-and-spoof de um ping cliente->servidor, ARP spoofing.
-5. **Desempenho Python + NFQUEUE.** Pode não aguentar o débito do synflood.c. Decidir e documentar fail-open (`--queue-bypass`) vs fail-closed.
+5. **Desempenho Python + NFQUEUE.** Pode não aguentar o débito do synflood.c. **Decidido: fail-closed** (NFQUEUE sem `--queue-bypass`, `FORWARD` com política DROP, e um pacote que dê erro no Python é descartado): uma firewall que deixa passar tudo quando falha não protege nada. Consequência: se o Python não aguentar o débito, o tráfego legítimo também é afetado.
 6. **uRPF/ingress filtering** só é forte no lab; numa interface virada para a Internet (rota default) só apanha IPs internos/reservados.
 7. **Parâmetros (limiares, janelas, durações)** são valores iniciais, calibrados depois do baseline.
 8. **Uso de telnet.** Protocolo inseguro, mantido de propósito para reproduzir os ataques do TP2. Recomendação: SSH.
+9. **Tabela de ligações em memória.** Se a firewall reiniciar, as ligações abertas (ex.: uma sessão telnet) deixam de ser reconhecidas e os pacotes seguintes são descartados; o cliente tem de voltar a ligar. Estes descartes não contam para o temp block.
+10. **Rate limit por origem** não trava um SYN flood com IPs forjados aleatórios (cada IP envia poucos SYNs): isso é tratado no detetor do passo 13.
 
 ## Por ataque
 ### SYN Flooding Attack
@@ -55,4 +57,4 @@
 2. O TP3 (VPN Tunnel) conta como "cenário usado em aula" ou fica como extra (deteção de túneis não autorizados)?
 3. O Traceroute conta como ataque obrigatório?
 4. Pode correr um servidor telnet no servidor protegido, além do nginx, para reproduzir o TP2?
-5. Pode ter um 5.º container (cliente legítimo) na mesma rede do atacante?
+5. Pode ter um 5.º container (cliente legítimo) na mesma rede do atacante? **Confirmado: sim.**

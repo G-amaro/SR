@@ -1,0 +1,33 @@
+{
+  "rotulo": "baseline",
+  "repeticoes": 3,
+  "http_pedidos": 900,
+  "M1_http_sucesso_pct": 100.0,
+  "M2_http_latencia_ms": {
+    "media": 11.8,
+    "mediana": 12.1,
+    "p95": 18.9,
+    "max": 50.4
+  },
+  "telnet_logins": 30,
+  "telnet_sucesso_pct": 100.0,
+  "telnet_ligacao_ms": {
+    "media": 5.0,
+    "mediana": 4.8,
+    "p95": 8.7,
+    "max": 12.2
+  },
+  "telnet_ate_login_ms": {
+    "media": 10057.8,
+    "mediana": 10053.1,
+    "p95": 10104.9,
+    "max": 10105.0
+  },
+  "telnet_login_total_ms": {
+    "media": 10152.5,
+    "mediana": 10172.1,
+    "p95": 10214.6,
+    "max": 10222.9
+  },
+  "erros": []
+}
