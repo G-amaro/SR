@@ -3,7 +3,14 @@
 #   - telnetd via openbsd-inetd (porta 23)
 #   - a conta seed / password dees
 #   - ferramentas de rede (ip, ping, tcpdump, netstat)
-FROM handsonsecurity/seed-ubuntu:large
+# Escolhe a imagem SEED certa para o processador de quem constrói:
+#   Intel/AMD (amd64) -> :large      |  ARM, ex. Mac M1/M2/M3 (arm64) -> :large-arm
+# O Docker (BuildKit) preenche TARGETARCH sozinho; a etapa não usada é ignorada.
+# Sem BuildKit (builder antigo do docker-compose 1.27) fica vazio: usa amd64, como antes.
+ARG TARGETARCH=amd64
+FROM handsonsecurity/seed-ubuntu:large     AS base-amd64
+FROM handsonsecurity/seed-ubuntu:large-arm AS base-arm64
+FROM base-${TARGETARCH}
 
 # Acrescentamos só o nginx (o serviço HTTP protegido).
 RUN apt-get update \
