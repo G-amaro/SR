@@ -1,0 +1,245 @@
+# TP4: ponto da situação (3 de dezembro de 2026)
+
+Para quem chega agora: o que já está feito, o que falta e por onde pegar.
+Os passos referidos são os do `steps.txt`. Detalhes de desenho em `decisoes.md`, `ataques_a_defender.md` e `limitacoes_e_duvidas.md`; comandos em `README.md`.
+
+## Datas
+
+| O quê | Quando |
+|---|---|
+| **Checkpoint** (apresentação de ~10 min: arquitetura, estado, próximos passos) | **10 dez 2026, 14h-16h** |
+| Entrega do código + relatório (`NS-TP4-PL1x.zip`) | 10 jan 2027, 23h59 |
+| Apresentação com demo | 14 jan 2027 |
+
+## Resumo em 30 segundos
+
+- **Feito (passos 1 a 11):** lab Docker completo, firewall base em Python + Scapy + NFQUEUE com política deny por defeito, eventos JSON → Loki → Grafana com dashboard, probe do estado dos serviços, gerador de tráfego legítimo e baseline medida.
+- **Por fazer (passos 12 a 23):** **nenhum detetor de ataque existe ainda** (`firewall/src/detetores/` só tem o `__init__.py` com `DETETORES = []`), nenhum script de ataque existe (`atacante/ataques/` só tem o LEIA-ME), não há medições com ataques, e faltam o dashboard final, os testes repetidos, o relatório e a apresentação.
+
+---
+
+## 1. O que está feito
+
+### Lab (docker-compose)
+
+| Container | IP | Papel |
+|---|---|---|
+| atacante | 10.9.0.105 (rede externa) | Scapy, tcpdump, nc; scripts em `/opt/ataques` |
+| cliente | 10.9.0.5 (rede externa) | tráfego legítimo (HTTP + telnet) |
+| firewall | 10.9.0.11 / 192.168.60.11 / 172.20.0.11 | router entre as 3 redes |
+| servidor | 192.168.60.5 (rede interna) | nginx :80 + telnet :23 (`seed`/`dees`), SYN cookies desligados |
+| loki, grafana, probe | 172.20.0.5 / .6 / .7 (monitorização) | guardar e mostrar eventos, estado dos serviços |
+| enviador | partilha a rede da firewall | `eventos.jsonl` → Loki |
+
+- A rede externa está em modo hub (`ageing_time 0`), por isso o atacante vê o tráfego do cliente, como nas aulas.
+- `scripts/pos_arranque.sh` tem de correr **depois de cada `docker-compose up` ou `docker restart`**. `scripts/test_topologia.sh` confirma que está tudo ligado.
+
+### Como a firewall funciona
+
+1. **`start.sh` (iptables):** o iptables não decide nada, só encaminha os pacotes:
+   - política FORWARD DROP;
+   - a rede de monitorização fica isolada, com uma única exceção: o probe pode chegar ao servidor :80/:23;
+   - todo o resto vai para a NFQUEUE 0, **sem `--queue-bypass`**, por isso se o Python parar nada passa (fail-closed);
+   - os pacotes com TTL < 2 são apanhados logo em `mangle PREROUTING`, por causa do traceroute.
+2. **`firewall.py`:** para cada pacote cria o dicionário `traffic` e chama `decidir()`, que verifica por esta ordem:
+   1. se a origem está em **temp block**;
+   2. os **detetores** (lista vazia);
+   3. a **política base**.
+
+   Depois aplica a decisão (accept, drop, ou drop + RST/ICMP no reject). Um erro no Python também descarta o pacote.
+3. **`eventos.py`:** cada bloqueio, deteção ou ação gera uma linha JSON com os campos da secção 6.2. O tráfego permitido só gera um resumo a cada 5 s, e bloqueios iguais acima de 10 por janela saem num só evento agregado.
+4. **Ciclo periódico (5 s):** escreve o resumo e os bloqueios agregados, e limpa as ligações e os bloqueios que expiraram.
+
+Módulos: `config.py` (parâmetros), `ligacoes.py` (tabela de ligações TCP e pings), `acoes.py` (rate limit com balde de fichas, temp block por IP ou MAC, reject), `politica.py` (política base).
+
+### Política base (`politica.py`)
+
+- **Permitido:** exterior → servidor TCP 80 e 23. O SYN cria a ligação na tabela, e os pacotes seguintes e as respostas do servidor só passam se a ligação existir.
+- **Rate limit de SYN por origem:** 20/s, com rajada de 40 (`LIG_NOVAS_TAXA`).
+- **Ping ao servidor:** permitido, com rate limit de 5/s (`ICMP_TAXA`). Um echo reply do servidor só passa se houver um pedido conhecido.
+- **Ligação TCP nova a partir do servidor:** reject.
+- **TTL < 2:** drop (a firewall não responde com Time Exceeded).
+- **Temp block genérico:** 20 pacotes negados em 10 s levam a 60 s de bloqueio do IP (`DENY_MAX`, `DENY_JANELA`, `DENY_BLOCK_DUR`).
+- **Todo o resto:** drop.
+
+### Monitorização
+
+- Dashboard **TP4 Firewall** provisionado, com estes painéis: estado dos serviços, pacotes por decisão, permitidos vs bloqueados no tempo, top de IPs bloqueados, latência, ligações TCP novas, deteções/ações e últimos bloqueados.
+- O probe envia o estado up/down e a latência do nginx, telnet, Loki e Grafana.
+
+### Baseline (passo 11, 2 dez)
+
+- **Medição:** `./scripts/medir.sh baseline`, com 3 repetições de 300 s.
+- **Resultados:**
+  - M1 (sucesso HTTP) = 100%;
+  - M2 (tempo de resposta HTTP) = 11,8 ms em média, p95 18,9 ms;
+  - login telnet = 100%, ~10,1 s.
+- **Referência para os ataques:** **Stopped** se M1 ≥ 90% e M2 ≤ 23,6 ms; pior do que isso, mas melhor do que sem defesa, é **Reduced**.
+- ⚠️ Os ficheiros brutos (`resultados/baseline_*.jsonl`) estão na VM, não na pasta partilhada: convém copiá-los para lá.
+
+---
+
+## 2. O que falta, ataque a ataque
+
+Para **cada** ataque, o procedimento do enunciado (5.1) é sempre o mesmo:
+1. escrever o script de ataque em `atacante/ataques/`;
+2. correr **sem defesa** e medir (`./scripts/medir.sh <ataque>_sem_defesa 3 120`);
+3. implementar o detetor em `firewall/src/detetores/<ataque>.py` e ligá-lo em `__init__.py`;
+4. correr **com defesa** e medir;
+5. repetir várias vezes e verificar falsos positivos (o cliente continua a funcionar?);
+6. dar o resultado: Stopped / Reduced / Detected only / Not detected.
+
+Cada detetor é uma função `analisar(pkt, ip, t)`. Devolve `None` se o pacote não lhe diz respeito, ou `(decisão, motivo, severidade, ataque)` para decidir o pacote ali mesmo. O próprio detetor regista os eventos `detection` e `action` com `eventos.registar()`, usando `attack="<nome das aulas>"`.
+
+Em todos os 8 ataques ainda falta o script de ataque, as medições sem e com defesa e o resultado final. Os pontos abaixo dizem o que falta **na firewall**.
+
+### 1. SYN Flooding Attack (TP2 T1): parcial
+**Já existe:**
+- rate limit de SYN por IP (só trava floods com um IP real);
+- IPs de origem fora de 10.9.0.0/24 já levam drop, mas por acaso: caem na regra genérica, sem serem identificados como spoofing.
+
+**Falta:**
+- contar os SYN em aberto (sem ACK final) e disparar quando passam `SR_OPEN` durante `SR_DUR` s;
+- quando disparar, rate limit aos SYN de IPs sem histórico, dando prioridade a IPs que já completaram um handshake;
+- desligar com histerese (`SAFE_SR_OPEN` durante `SAFE_SR_DUR` s);
+- uRPF explícito: IP impossível para a interface → drop com evento de spoofing;
+- temp block por IP com mais de `SP_SAME_IP` SYN sem ACK;
+- eventos `detection`/`action` com `attack="SYN Flooding Attack"`;
+- **nunca usar reject** (backscatter);
+- medir M3, a ocupação SYN_RECV no servidor.
+
+### 2. TCP RST Attack (TP2 T2): nada feito
+**Hoje:** um RST forjado com os IPs e portas certos passa, e até fecha a ligação na tabela.
+
+**Falta:**
+- guardar por ligação o MAC, o TTL e o IP ID de cada lado, e o seq/ack esperados;
+- **Linha A:** RST com MAC/TTL/IP ID/seq que não batem com a sessão → drop, temp block **do MAC** (nunca do IP, que é da vítima) durante `RST_BLOCK_DUR`, alerta alto;
+- **Linha B:** dados do cliente depois de um RST → alerta (só deteta);
+- garantir que os RST legítimos (saída normal do telnet) continuam a passar;
+- testar com o MAC verdadeiro **e** com o MAC forjado.
+
+### 3. TCP Session Hijacking (TP2 T3): nada feito
+**Hoje:** os dados injetados passam, porque a tabela não verifica seq nem MAC.
+
+**Falta:**
+- **Linha A:** pacote de dados com impressão digital errada (MAC/TTL/IP ID) → drop, temp block do MAC (`HIJACK_BLOCK_DUR`), alerta alto (reaproveita o estado do ataque 2);
+- **Linha B:** mesmo seq com conteúdo diferente, ou ACK storm → a firewall termina a sessão (RST aos dois lados), alerta alto;
+- **Linha C:** blacklist de comandos (`rm `, `/dev/tcp/`, `nc `, `bash -i`):
+  - blacklist + comando inteiro num só pacote → drop;
+  - só blacklist → alerta médio;
+- testar com `touch /tmp/pwned`, que é inofensivo e fica fora da blacklist; a blacklist testa-se à parte, com variações.
+
+### 4. Reverse Shell (TP2 T4): travada pela política, falta a deteção
+**Já existe:** SYN de saída do servidor → reject; UDP e ICMP de saída → drop genérico.
+
+**Falta:**
+- detetor próprio que apanhe **qualquer** fluxo novo iniciado pelo servidor (TCP/UDP/ICMP) fora da whitelist;
+- evento com `attack="Reverse Shell"` e severidade **crítica** (hoje sai com `attack="none"` e severidade média);
+- temp block do IP de destino (`RSHELL_BLOCK_DUR`);
+- testar com a defesa de hijacking desligada (defesa em profundidade), em TCP e UDP, com `nc -lvp`.
+
+### 5. Spoofing ICMP (TP1 1.2/2.2): parcial
+**Já existe:**
+- rate limit de pings por origem (5/s);
+- IPs fora da subnet externa já levam drop, mas sem serem identificados como spoofing.
+
+**Falta:**
+- **Linha 1:** uRPF explícito (IP impossível para a interface) → drop, alerta médio, `attack="Spoofing (ICMP)"`;
+- **Linha 2:** tabela IP↔MAC (aprendida ou fixa); MAC diferente do esperado → drop, temp block do MAC (`SPOOF_BLOCK_DUR`), alerta alto;
+- **Linha 3:** dar nome ao rate limit que já existe (evento com o ataque) e levantá-lo após `ICMP_SAFE_DUR`;
+- medir com `tcpdump icmp` na vítima.
+
+### 6. Sniff-and-then-Spoof (TP1 1.4/2.3): quase nada, e a política bloqueia o teste
+**Hoje:**
+- o cenário previsto é o servidor fazer `ping 1.2.3.4`, mas a política descarta o echo request de saída ("ICMP não permitido"), por isso o teste **nem corre**;
+- a regra "reply sem pedido" só cobre pings de fora para o servidor.
+
+**Falta:**
+- whitelist de saída: servidor → 1.2.3.4 ICMP echo (está em `decisoes.md`, mas não no código);
+- guardar por pedido de saída: origem, destino, id, seq, hora e MAC de destino;
+- **Linha A:** reply sem pedido ou depois de `PING_TIMEOUT` → drop, alerta baixo;
+- **Linha B:** MAC da reply diferente do MAC do pedido → drop, temp block do MAC (`SNIFFSPOOF_BLOCK_DUR`), alerta alto;
+- **Linha C:** reply duplicada (mesmo id/seq) → drop da segunda, alerta alto;
+- testar também com o MAC forjado.
+
+### 7. Sniffing (TP1 1.1/2.1/2.1C): nada feito (resultado esperado: Detected only)
+**Falta:**
+- detetor de credenciais em claro no telnet (`Password:` do servidor seguido da resposta do cliente), e `Authorization: Basic` se houver no HTTP;
+- alerta médio com `attack="Sniffing"`;
+- **nunca escrever a password nos logs**;
+- não bloquear o telnet, que é preciso para os testes 2 e 3;
+- no relatório: o sniffer em si é invisível à firewall; recomendação: SSH/HTTPS.
+
+### 8. Traceroute (TP1 1.3): metade feita
+**Já existe:** Linha A. TTL < 2 → drop em PREROUTING, por isso a firewall não aparece no traceroute.
+
+**Falta:**
+- **Linha B:** TTLs crescentes da mesma origem em `TRACE_WIN` s, ou UDP 33434-33534 com TTL baixo → alerta baixo com `attack="Traceroute"`;
+- opcional: temp block/rate limit (`TRACE_BLOCK_DUR`);
+- hoje os drops de TTL contam para o temp block genérico, por isso o traceroute UDP pode acabar bloqueado sem nome de ataque: decidir se isso fica;
+- testar com traceroute UDP, `-I` e TCP.
+
+---
+
+## 3. O que falta fora dos ataques
+
+### Monitorização (passo 18), exigida na secção 6.1 do enunciado
+- painel de deteções **por tipo de ataque** com severidade, separado das ações;
+- **resultado de cada teste** (Stopped / Reduced / Detected only / Not detected) visível no Grafana; o campo `outcome` existe, mas ninguém o preenche ainda.
+
+### Automação e testes (passos 19 e 21)
+- script que corre cada teste completo e regista o início e o fim do ataque (para correlacionar com a deteção no Grafana);
+- repetir cada teste várias vezes e analisar falsos positivos e falsos negativos.
+
+### Relatório, README e entrega (passos 22 e 23); secção 8 do enunciado
+- **README:**
+  - o aviso "Estado" no topo está desatualizado (ainda diz "firewall versão 0, aceita tudo");
+  - faltam os comandos de cada ataque.
+- **Relatório:**
+  - arquitetura e threat model;
+  - estrutura do software (módulos, threads, lock, arranque e paragem);
+  - deteção e resposta, com a matriz de rastreabilidade;
+  - testes e resultados, com evidência (logs, capturas do Grafana);
+  - análise crítica (`limitacoes_e_duvidas.md` serve de base);
+  - contribuições individuais;
+  - **declaração de uso de IA**.
+- **Entrega:** `NS-TP4-PL1x.zip` no BlackBoard; ensaiar a demo.
+
+### Checkpoint de 10 dez (passo 20)
+Preparar ~10 min com:
+- a arquitetura (`topologia_simplificada.md`);
+- a matriz (`decisoes.md`);
+- uma demo da política base e do dashboard;
+- os próximos passos (esta lista).
+
+Seria ótimo levar pelo menos o SYN flood (passos 12-13) feito.
+
+### Dúvidas ainda em aberto com o professor
+- O TP3 (túnel VPN) conta como cenário obrigatório ou é extra?
+- O Traceroute conta como ataque obrigatório?
+
+---
+
+## 4. Sugestão de divisão do trabalho
+
+Os ataques 2 e 3 partilham o estado por ligação (MAC/TTL/IP ID/seq) e devem ficar com a mesma pessoa. O 5 e o 6 partilham a lógica de MAC e ICMP.
+
+| Bloco | Ataques | Notas |
+|---|---|---|
+| A | 1 SYN flood | o mais urgente (checkpoint); precisa das medições M1/M2/M3 |
+| B | 2 RST + 3 Hijacking | estado por ligação em `ligacoes.py` |
+| C | 5 Spoofing + 6 Sniff-and-Spoof | tabela IP↔MAC; corrigir primeiro a whitelist do ping 1.2.3.4 |
+| D | 4 Reverse Shell + 7 Sniffing + 8 Traceroute | os mais curtos; mais o dashboard (passo 18) |
+
+## Como começar a trabalhar
+
+```bash
+docker-compose up -d --build
+sudo ./scripts/pos_arranque.sh
+sudo ./scripts/test_topologia.sh                       # tem de acabar sem falhas
+# depois de editar firewall/src/:
+docker restart firewall enviador && sudo ./scripts/pos_arranque.sh
+docker exec firewall tail -f /var/log/firewall/eventos.jsonl
+```
+
+Grafana em `http://127.0.0.1:3000` (na VM). Regras do código em `CLAUDE.md`, na secção "Convenções": tudo em português, parâmetros com nome em maiúsculas lidos do ambiente, nomes dos ataques iguais aos das aulas.
