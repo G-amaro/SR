@@ -15,7 +15,8 @@ from datetime import datetime, timezone
 
 from scapy.all import TCP, UDP
 
-from config import (DECISOES, EVENT_TYPES, FICHEIRO_EVENTOS, LOG_BLOQ_MAX, OUTCOMES,
+from config import (DECISOES, EVENT_TYPES, FICHEIRO_EVENTOS, LOG_BLOQ_MAX,
+                    LOG_BLOQ_MOTIVO_MAX, OUTCOMES,
                     PORTAS_SERVICO, PROTOS, REDE_EXT, REDE_INT, RESUMO_INTERVALO, SEVERIDADES)
 
 # O loop dos pacotes e o ciclo periódico (firewall.py) correm ao mesmo tempo e mexem
@@ -150,34 +151,53 @@ def emitir_resumo():
 
 
 # --- Eventos de bloqueio, com limite por janela ---------------------------------
+# Os bloqueios são agrupados por (decisão, motivo). Dentro de cada grupo:
+#   - cada origem gera no máximo LOG_BLOQ_MAX eventos individuais por janela;
+#   - o grupo inteiro gera no máximo LOG_BLOQ_MOTIVO_MAX eventos individuais por janela
+#     (é isto que trava um flood com IPs forjados, onde cada pacote tem uma origem nova).
+# O resto é só contado e sai num único evento agregado por grupo, no fim da janela.
 
-_bloq_janela = {}   # (src, decision, reason) -> {"n": pacotes, "modelo": dados do último pacote}
+_bloq_janela = {}   # (decision, reason) -> contagens da janela (ver _grupo_vazio)
+
+
+def _grupo_vazio():
+    return {"emitidos": 0,      # eventos individuais já escritos nesta janela
+            "por_origem": {},   # origem -> pacotes nesta janela
+            "extra": 0,         # pacotes contados mas não escritos
+            "modelo": None}     # dados do último pacote não escrito (para o evento agregado)
 
 
 def registar_bloqueio(t, decision, reason, *, attack="none", severity="baixo", counters=None):
-    """Um evento por pacote bloqueado, até LOG_BLOQ_MAX iguais por janela; o resto é contado."""
-    chave = (t["src"], decision, reason)
+    """Um evento por pacote bloqueado, até aos limites acima; o resto é contado."""
     with lock:
-        e = _bloq_janela.setdefault(chave, {"n": 0})
-        e["n"] += 1
-        e["modelo"] = (t, attack, severity, counters)
-        if e["n"] > LOG_BLOQ_MAX:
+        g = _bloq_janela.setdefault((decision, reason), _grupo_vazio())
+        n = g["por_origem"][t["src"]] = g["por_origem"].get(t["src"], 0) + 1
+        if n > LOG_BLOQ_MAX or g["emitidos"] >= LOG_BLOQ_MOTIVO_MAX:
+            g["extra"] += 1
+            g["modelo"] = (t, attack, severity, counters)
             return
+        g["emitidos"] += 1
     registar("decision", reason, attack=attack, traffic=t, decision=decision,
              severity=severity, counters={**(counters or {}), "pacotes": 1})
 
 
 def emitir_bloqueios_agregados():
-    """No fim da janela, um evento por grupo que passou de LOG_BLOQ_MAX, com o total."""
+    """No fim da janela, um evento por motivo com pacotes não escritos, com o total.
+    traffic é o do último pacote; counters diz quantas origens distintas houve e qual
+    foi a que mais enviou (num flood forjado, muitas origens com poucos pacotes cada)."""
     global _bloq_janela
     with lock:
         janela, _bloq_janela = _bloq_janela, {}
-    for (src, decision, reason), e in janela.items():
-        extra = e["n"] - LOG_BLOQ_MAX
-        if extra <= 0:
+    for (decision, reason), g in janela.items():
+        if g["extra"] == 0:
             continue
-        t, attack, severity, counters = e["modelo"]
-        registar("decision", f"{reason} (+{extra} pacotes iguais nesta janela)",
+        t, attack, severity, counters = g["modelo"]
+        principal = max(g["por_origem"], key=g["por_origem"].get)
+        registar("decision", f"{reason} (+{g['extra']} pacotes nesta janela)",
                  attack=attack, traffic=t, decision=decision, severity=severity,
-                 counters={**(counters or {}), "pacotes": extra,
-                           "pacotes_na_janela": e["n"], "janela_s": RESUMO_INTERVALO})
+                 counters={**(counters or {}), "pacotes": g["extra"],
+                           "pacotes_na_janela": sum(g["por_origem"].values()),
+                           "origens_distintas": len(g["por_origem"]),
+                           "origem_principal": principal,
+                           "pacotes_origem_principal": g["por_origem"][principal],
+                           "janela_s": RESUMO_INTERVALO})

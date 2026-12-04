@@ -2,8 +2,10 @@
 
 Permitido:
   - rede externa -> servidor TCP 80 (nginx) e 23 (telnet), e as respostas;
-  - ping ao servidor (com rate limit) e a resposta, só se houve pedido.
-O servidor não pode abrir ligações novas para fora (reject). Tudo o resto: drop.
+  - ping ao servidor (com rate limit) e a resposta, só se houve pedido;
+  - ping do servidor para os destinos de SAIDA_PERMITIDA (1.2.3.4) e a resposta.
+O servidor não pode abrir ligações novas para fora (reject; o detetor de reverse shell
+apanha-as antes e regista a deteção). Tudo o resto: drop.
 
 Cada função devolve (decisão, motivo, severidade); a decisão é aplicada em firewall.py.
 """
@@ -11,7 +13,7 @@ from scapy.all import ICMP, TCP
 
 from acoes import dentro_da_taxa
 from config import (HOOK_PREROUTING, ICMP_RAJADA, ICMP_TAXA, LIG_NOVAS_RAJADA,
-                    LIG_NOVAS_TAXA, PORTAS_SERVICO, SERVIDOR)
+                    LIG_NOVAS_TAXA, PORTAS_SERVICO, SAIDA_PERMITIDA, SERVIDOR)
 from ligacoes import (ligacao_atualizar, ligacao_existente, ligacao_nova,
                       ping_existente, ping_novo)
 
@@ -32,7 +34,7 @@ def politica_tcp(ip, t):
         if "S" in flags and "A" not in flags:   # pedido de ligação nova
             if not dentro_da_taxa("lig_novas", src, LIG_NOVAS_TAXA, LIG_NOVAS_RAJADA):
                 return ("rate_limit", "demasiadas ligações novas desta origem", "baixo")
-            ligacao_nova(chave)
+            ligacao_nova(chave, t["src_mac"])
             return PERMITIR
         e = ligacao_existente(chave)
         if e is None:
@@ -47,8 +49,9 @@ def politica_tcp(ip, t):
             ligacao_atualizar(e, flags, do_servidor=True)
             return PERMITIR
 
-    # Ligação nova a partir do servidor (ex.: reverse shell). O servidor é nosso,
-    # o IP não pode ser forjado de fora: reject, para o programa falhar logo.
+    # Ligação nova a partir do servidor. Normalmente o detetor de reverse shell já a
+    # apanhou antes (com evento crítico); esta regra fica como rede de segurança se o
+    # detetor for desligado. O IP não pode ser forjado de fora: reject, falha logo.
     if t["direction"] == "saida" and "S" in flags and "A" not in flags:
         return ("reject", "ligação nova a partir do servidor não permitida", "médio")
 
@@ -62,7 +65,14 @@ def politica_icmp(ip, t):
             return ("rate_limit", "demasiados pings desta origem", "baixo")
         ping_novo(ip.src, ip.dst, icmp.id)
         return PERMITIR
-    if ip.src == SERVIDOR and icmp.type == 0:                                   # echo reply
+    # Ping do servidor para fora, só para os destinos da whitelist (o detetor de reverse
+    # shell já deixou passar este pacote; aqui guarda-se o pedido para aceitar a resposta).
+    if (t["direction"] == "saida" and icmp.type == 8
+            and ("icmp", ip.dst, None) in SAIDA_PERMITIDA):
+        ping_novo(ip.src, ip.dst, icmp.id)
+        return PERMITIR
+    # Echo reply, nos dois sentidos: só passa se a firewall viu o pedido (mesmo par e id).
+    if icmp.type == 0:
         if ping_existente(ip.dst, ip.src, icmp.id):
             return PERMITIR
         return ("drop", "echo reply sem pedido conhecido", "baixo")

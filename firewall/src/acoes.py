@@ -123,3 +123,18 @@ def rejeitar(ip, t):
         send(resposta)
     except Exception as e:   # falhar o aviso não pode impedir o descarte
         print(f"[firewall] erro no reject: {e}", flush=True)
+
+
+# --- Limpeza dos contadores -----------------------------------------------------
+
+def limpar_contadores():
+    """Chamada pelo ciclo periódico: apaga contadores de origens que já não enviam nada.
+    Com IPs forjados aleatórios aparece uma origem nova por pacote; sem esta limpeza
+    os dicionários `negados` e `baldes` cresciam sem limite (memória da firewall)."""
+    agora_m = time.monotonic()
+    with lock:
+        for origem in [o for o, j in negados.items() if agora_m - j[0] > DENY_JANELA]:
+            del negados[origem]
+        # Um balde parado há 60 s já está cheio outra vez: apagá-lo é igual a criá-lo de novo.
+        for chave in [c for c, b in baldes.items() if agora_m - b.ultimo > 60]:
+            del baldes[chave]

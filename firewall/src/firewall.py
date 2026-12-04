@@ -8,7 +8,8 @@ Caminho de um pacote (função tratar):
   4. aplicar a decisão e registar o evento       -> eventos.py
 
 Em paralelo, o ciclo periódico (de RESUMO_INTERVALO em RESUMO_INTERVALO segundos)
-escreve o resumo do tráfego permitido e os bloqueios agregados, e limpa as tabelas.
+escreve o resumo do tráfego permitido e os bloqueios agregados, e limpa as tabelas
+e os contadores.
 
 Caminho dos eventos: firewall -> /var/log/firewall/eventos.jsonl -> enviador -> Loki -> Grafana.
 Parâmetros: config.py.
@@ -20,9 +21,9 @@ from netfilterqueue import NetfilterQueue
 from scapy.all import IP
 
 import eventos
-from acoes import bloqueado, contar_negado, limpar_bloqueios, rejeitar
+from acoes import bloqueado, contar_negado, limpar_bloqueios, limpar_contadores, rejeitar
 from config import FICHEIRO_EVENTOS, LOG_PERMITIDOS, QUEUE_NUM, RESUMO_INTERVALO
-from detetores import DETETORES
+from detetores import DETETORES, syn_flood
 from eventos import (contar_permitido, emitir_bloqueios_agregados, emitir_resumo, lock,
                      registar, registar_bloqueio, trafego)
 from ligacoes import limpar_expirados
@@ -31,6 +32,9 @@ from politica import MOTIVOS_SEM_CONTAGEM, politica
 
 def decidir(pkt, ip, t):
     """Devolve (decisão, motivo, severidade, ataque) para um pacote."""
+    # O detetor de SYN flood conta todos os SYN que chegam, mesmo os de origens bloqueadas:
+    # é a taxa à entrada que diz quando o ataque acabou.
+    syn_flood.contar_syn(ip, t)
     b = bloqueado(t)
     if b:
         return ("temp_block", f"origem bloqueada: {b['motivo']}", "baixo", b["attack"])
@@ -79,7 +83,8 @@ def ciclo_periodico():
     while True:
         time.sleep(max(0, proximo - time.monotonic()))
         proximo += RESUMO_INTERVALO   # sem deriva: as janelas ficam sempre com a mesma duração
-        for passo in (emitir_resumo, emitir_bloqueios_agregados, limpar_expirados, limpar_bloqueios):
+        for passo in (emitir_resumo, emitir_bloqueios_agregados, limpar_expirados,
+                      limpar_bloqueios, limpar_contadores):
             try:
                 passo()
             except Exception as e:

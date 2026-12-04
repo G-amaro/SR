@@ -14,7 +14,8 @@ Os passos referidos são os do `steps.txt`. Detalhes de desenho em `decisoes.md`
 ## Resumo em 30 segundos
 
 - **Feito (passos 1 a 11):** lab Docker completo, firewall base em Python + Scapy + NFQUEUE com política deny por defeito, eventos JSON → Loki → Grafana com dashboard, probe do estado dos serviços, gerador de tráfego legítimo e baseline medida.
-- **Por fazer (passos 12 a 23):** **nenhum detetor de ataque existe ainda** (`firewall/src/detetores/` só tem o `__init__.py` com `DETETORES = []`), nenhum script de ataque existe (`atacante/ataques/` só tem o LEIA-ME), não há medições com ataques, e faltam o dashboard final, os testes repetidos, o relatório e a apresentação.
+- **Detetores feitos:** Reverse Shell (validado no lab) e Sniffing (por validar no lab), com o script `atacante/ataques/sniffing.py`.
+- **Por fazer (passos 12 a 23):** os outros 6 detetores, os restantes scripts de ataque, não há medições com ataques, e faltam o dashboard final, os testes repetidos, o relatório e a apresentação.
 
 ---
 
@@ -43,7 +44,7 @@ Os passos referidos são os do `steps.txt`. Detalhes de desenho em `decisoes.md`
    - os pacotes com TTL < 2 são apanhados logo em `mangle PREROUTING`, por causa do traceroute.
 2. **`firewall.py`:** para cada pacote cria o dicionário `traffic` e chama `decidir()`, que verifica por esta ordem:
    1. se a origem está em **temp block**;
-   2. os **detetores** (lista vazia);
+   2. os **detetores** (`reverse_shell`, `sniffing`);
    3. a **política base**.
 
    Depois aplica a decisão (accept, drop, ou drop + RST/ICMP no reject). Um erro no Python também descarta o pacote.
@@ -129,14 +130,17 @@ Em todos os 8 ataques ainda falta o script de ataque, as medições sem e com de
   - só blacklist → alerta médio;
 - testar com `touch /tmp/pwned`, que é inofensivo e fica fora da blacklist; a blacklist testa-se à parte, com variações.
 
-### 4. Reverse Shell (TP2 T4): travada pela política, falta a deteção
-**Já existe:** SYN de saída do servidor → reject; UDP e ICMP de saída → drop genérico.
+### 4. Reverse Shell (TP2 T4): detetor feito e validado no lab (3 dez)
+**Feito (3 dez):** `firewall/src/detetores/reverse_shell.py`, ligado em `detetores/__init__.py`.
+- apanha **qualquer** fluxo novo da rede interna para fora: TCP SYN, qualquer UDP, ICMP echo request;
+- exceção: `SAIDA_PERMITIDA` em `config.py` (só o `ping 1.2.3.4` do Sniff-and-then-Spoof);
+- resposta: reject (RST no TCP, ICMP "proibido" no UDP/ICMP), temp block do IP de destino durante `RSHELL_BLOCK_DUR` (120 s);
+- eventos com `attack="Reverse Shell"`, severidade crítica: um `detection` por destino e janela, um `action` (temp block) e os `decision` de reject.
+
+**Validado no lab (3 dez):** TCP recusado logo (`Connection refused`), UDP recusado, atacante em temp block durante 120 s, cliente legítimo sem impacto, `ping 1.2.3.4` sem eventos de reverse shell.
 
 **Falta:**
-- detetor próprio que apanhe **qualquer** fluxo novo iniciado pelo servidor (TCP/UDP/ICMP) fora da whitelist;
-- evento com `attack="Reverse Shell"` e severidade **crítica** (hoje sai com `attack="none"` e severidade média);
-- temp block do IP de destino (`RSHELL_BLOCK_DUR`);
-- testar com a defesa de hijacking desligada (defesa em profundidade), em TCP e UDP, com `nc -lvp`.
+- script de ataque completo (hijacking que injeta a reverse shell) e medições sem/com defesa, em TCP e UDP, com `nc -lnvp`.
 
 ### 5. Spoofing ICMP (TP1 1.2/2.2): parcial
 **Já existe:**
@@ -151,24 +155,31 @@ Em todos os 8 ataques ainda falta o script de ataque, as medições sem e com de
 
 ### 6. Sniff-and-then-Spoof (TP1 1.4/2.3): quase nada, e a política bloqueia o teste
 **Hoje:**
-- o cenário previsto é o servidor fazer `ping 1.2.3.4`, mas a política descarta o echo request de saída ("ICMP não permitido"), por isso o teste **nem corre**;
-- a regra "reply sem pedido" só cobre pings de fora para o servidor.
+- o `ping 1.2.3.4` do servidor já passa (whitelist `SAIDA_PERMITIDA` em `config.py`, 3 dez), e a resposta só passa se a firewall viu o pedido (mesmo par de IPs e id);
+- a regra "reply sem pedido" passou a cobrir os dois sentidos; uma resposta forjada com o id certo ainda passa (é o "sem defesa" deste ataque).
 
 **Falta:**
-- whitelist de saída: servidor → 1.2.3.4 ICMP echo (está em `decisoes.md`, mas não no código);
 - guardar por pedido de saída: origem, destino, id, seq, hora e MAC de destino;
 - **Linha A:** reply sem pedido ou depois de `PING_TIMEOUT` → drop, alerta baixo;
 - **Linha B:** MAC da reply diferente do MAC do pedido → drop, temp block do MAC (`SNIFFSPOOF_BLOCK_DUR`), alerta alto;
 - **Linha C:** reply duplicada (mesmo id/seq) → drop da segunda, alerta alto;
 - testar também com o MAC forjado.
 
-### 7. Sniffing (TP1 1.1/2.1/2.1C): nada feito (resultado esperado: Detected only)
+### 7. Sniffing (TP1 1.1/2.1/2.1C): detetor feito (3 dez), falta validar no lab
+**Feito (3 dez):** `firewall/src/detetores/sniffing.py`, ligado em `detetores/__init__.py`; script de ataque `atacante/ataques/sniffing.py`.
+- **deteção (exposição):** segue o login telnet por ligação (`login:` -> nome do utilizador, `Password:` -> linha seguinte); password em claro -> `detection` médio, outcome "Detected only"; a password nunca é guardada nem registada (só o nome do utilizador);
+- **mitigação (uso da password roubada):** depois do login, o utilizador fica associado ao MAC que o fez durante `SNIFF_EXPOSTA_DUR` (3600 s); login com o mesmo utilizador a partir de outro MAC -> drop, temp block do MAC durante `SNIFF_BLOCK_DUR` (300 s), `detection` alto, outcome "Stopped";
+- o telnet do cliente legítimo continua a funcionar (preciso para RST e hijacking);
+- `SNIFF_REUSO_BLOQ=0` só deteta (medição sem defesa);
+- simplificado (3 dez) para ser fácil de explicar: ~100 linhas, sem tratar os comandos de controlo do telnet (só se guardam letras visíveis), backspace nem retransmissões;
+- não há HTTP Basic: o nginx não pede login, por isso não há credenciais HTTP para expor.
+
+**Testado em simulação** (pacotes Scapy contra `decidir()`): login em linha e letra a letra, retransmissão da password, "Last login:" e comandos na shell sem falsos alertas, atacante bloqueado, cliente sem impacto, a password não aparece nos eventos.
+
 **Falta:**
-- detetor de credenciais em claro no telnet (`Password:` do servidor seguido da resposta do cliente), e `Authorization: Basic` se houver no HTTP;
-- alerta médio com `attack="Sniffing"`;
-- **nunca escrever a password nos logs**;
-- não bloquear o telnet, que é preciso para os testes 2 e 3;
-- no relatório: o sniffer em si é invisível à firewall; recomendação: SSH/HTTPS.
+- validar no lab (comandos no `README.md`, secção "Sniffing");
+- medições: sniffing sem/com defesa (o sniffing em si resulta sempre: "Detected only"), uso da password roubada sem defesa (entra) e com defesa (Stopped); gerador a correr para confirmar 0 falsos positivos;
+- no relatório: o sniffer é invisível à firewall; a resposta é tornar a password roubada inútil a partir de outra máquina; recomendação: SSH/HTTPS.
 
 ### 8. Traceroute (TP1 1.3): metade feita
 **Já existe:** Linha A. TTL < 2 → drop em PREROUTING, por isso a firewall não aparece no traceroute.
@@ -216,7 +227,6 @@ Seria ótimo levar pelo menos o SYN flood (passos 12-13) feito.
 
 ### Dúvidas ainda em aberto com o professor
 - O TP3 (túnel VPN) conta como cenário obrigatório ou é extra?
-- O Traceroute conta como ataque obrigatório?
 
 ---
 

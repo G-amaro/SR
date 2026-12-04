@@ -19,6 +19,11 @@ services:
     sysctls:
       - net.ipv4.tcp_syncookies=0           # como no TP2: sem SYN cookies o SYN flood tem efeito
                                             # quando a defesa da firewall está desligada
+      # Fila de ligações meio abertas (SYN_RECV) pequena, para o SYN flood a conseguir
+      # encher mesmo com o atacante em Python (débito modesto). Cheia + syncookies=0 =
+      # o servidor deixa de aceitar ligações novas, logo o cliente legítimo falha. É o
+      # efeito "serviço negado" que a defesa da firewall tem de evitar. (namespaced por container)
+      - net.ipv4.tcp_max_syn_backlog=32
     dns:
       - 127.0.0.1                           # DNS sem saída: o telnetd faz uma pesquisa DNS inversa do IP
                                             # do cliente; sem isto, o servidor enviava UDP/53 para o DNS da
@@ -54,6 +59,12 @@ services:
       - SERVER_IP=192.168.60.5
       - PROBE_IP=172.20.0.7
       - EVENTOS=/var/log/firewall/eventos.jsonl
+      # SYN flood (ver config.py). URPF_MODO=estrito: na eth-ext só a rede externa.
+      # SYN_DEFESA=0 desliga a defesa (só deteção) para a medição sem defesa.
+      # Interpoladas do ambiente do host (valor por omissão a seguir a ":-"), para o
+      # script de demonstração poder alternar: SYN_DEFESA=0 docker-compose up -d firewall.
+      - URPF_MODO=${URPF_MODO:-estrito}
+      - SYN_DEFESA=${SYN_DEFESA:-1}
     volumes:
       - ./firewall/src:/opt/firewall:ro     # código Python: editar e "docker restart firewall"
       - firewall-eventos:/var/log/firewall  # eventos JSON (lidos pelo enviador)

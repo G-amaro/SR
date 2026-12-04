@@ -1,0 +1,33 @@
+{
+  "rotulo": "demo_sem_defesa",
+  "repeticoes": 1,
+  "http_pedidos": 30,
+  "M1_http_sucesso_pct": 100.0,
+  "M2_http_latencia_ms": {
+    "media": 16.8,
+    "mediana": 16.4,
+    "p95": 28.1,
+    "max": 52.9
+  },
+  "telnet_logins": 1,
+  "telnet_sucesso_pct": 100.0,
+  "telnet_ligacao_ms": {
+    "media": 7.4,
+    "mediana": 7.4,
+    "p95": 7.4,
+    "max": 7.4
+  },
+  "telnet_ate_login_ms": {
+    "media": 10118.4,
+    "mediana": 10118.4,
+    "p95": 10118.4,
+    "max": 10118.4
+  },
+  "telnet_login_total_ms": {
+    "media": 10167.8,
+    "mediana": 10167.8,
+    "p95": 10167.8,
+    "max": 10167.8
+  },
+  "erros": []
+}

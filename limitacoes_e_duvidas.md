@@ -34,6 +34,8 @@
 - Uma regra só sobre SYN deixa passar uma reverse shell por UDP; a regra deve cobrir qualquer fluxo novo iniciado pelo servidor (TCP/UDP/ICMP).
 - A whitelist de saída pode ser abusada (ex.: destino/porta de DNS permitidos).
 - Se a firewall detetar isto, o servidor já está comprometido (o hijacking passou).
+- O temp block é do IP de **destino**. Um atacante que injete uma reverse shell para o IP do cliente legítimo (10.9.0.5) faz a firewall bloquear o cliente durante `RSHELL_BLOCK_DUR` (DoS provocado pela própria firewall). O ataque continua parado (reject); só o bloqueio castiga a pessoa errada.
+- Uma reverse shell que reaproveite uma ligação já aberta pelo exterior (ex.: dentro da própria sessão telnet) não cria fluxo novo e não é vista por este detetor; fica para a linha C do hijacking (assinaturas).
 
 ### Spoofing (ICMP)
 - Um IP forjado da mesma subnet só é apanhado pela tabela IP<->MAC, que tem de ser aprendida (pode ser envenenada na aprendizagem) ou configurada à mão.
@@ -51,10 +53,15 @@
 - Cifrar na firewall não resolve (a password já foi exposta antes de lá chegar); a solução é cifra de ponta a ponta (SSH/HTTPS), como recomendação.
 - O telnet não pode ser bloqueado, porque é preciso para os testes de RST e hijacking: resultado esperado "Detected only".
 - Não guardar passwords nos logs (secção 9 do enunciado).
+- A mitigação (utilizador associado ao MAC do login) não impede o roubo, só o uso a partir de outra máquina. Falha se o atacante forjar o MAC do cliente (o mesmo limite do MAC das outras defesas), se fizer login antes do cliente (fica ele dono das credenciais) ou se usar a password noutro serviço que não passe pela firewall.
+- Falso positivo: o utilizador legítimo a entrar de outra máquina durante SNIFF_EXPOSTA_DUR é bloqueado. Na prática equivale a "password exposta: só a máquina de onde foi usada a pode usar até ser mudada".
+- Simplificações: o nome do utilizador é juntado letra a letra sem tratar backspace nem retransmissões TCP (raras no lab); um nome mal lido só faz falhar a deteção do uso, nunca bloqueia o cliente.
+- O nome do utilizador (não a password) aparece nos eventos e fica em memória; a firewall não guarda nenhum carácter da password.
+- Só o telnet: o nginx não pede login. HTTP Basic seria detetado da mesma forma (cabeçalho `Authorization: Basic`), mas não existe no lab.
 
 ## Dúvidas para o professor
 1. Usar a associação IP<->MAC como indicador é aceitável, se também testarmos com o MAC forjado?
 2. O TP3 (VPN Tunnel) conta como "cenário usado em aula" ou fica como extra (deteção de túneis não autorizados)?
-3. O Traceroute conta como ataque obrigatório?
+3. ~~O Traceroute conta como ataque obrigatório?~~ Decidido (3/12): fazemos como obrigatório.
 4. Pode correr um servidor telnet no servidor protegido, além do nginx, para reproduzir o TP2?
 5. Pode ter um 5.º container (cliente legítimo) na mesma rede do atacante? **Confirmado: sim.**

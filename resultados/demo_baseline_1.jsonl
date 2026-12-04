@@ -1,0 +1,33 @@
+{"tipo": "inicio", "rotulo": "demo_baseline", "repeticao": 1, "duracao_s": 30.0, "time": "2026-12-03T19:45:23.193+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 21.1, "erro": null, "time": "2026-12-03T19:45:23.215+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.5, "erro": null, "time": "2026-12-03T19:45:24.209+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.1, "erro": null, "time": "2026-12-03T19:45:25.209+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 2.9, "erro": null, "time": "2026-12-03T19:45:26.197+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.4, "erro": null, "time": "2026-12-03T19:45:27.207+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.6, "erro": null, "time": "2026-12-03T19:45:28.206+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.3, "erro": null, "time": "2026-12-03T19:45:29.206+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.1, "erro": null, "time": "2026-12-03T19:45:30.207+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 12.8, "erro": null, "time": "2026-12-03T19:45:31.208+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.1, "erro": null, "time": "2026-12-03T19:45:32.207+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 10.9, "erro": null, "time": "2026-12-03T19:45:33.206+00:00"}
+{"tipo": "telnet", "ok": true, "ligacao_ms": 13.9, "ate_login_ms": 10070.5, "total_ms": 10206.2, "erro": null, "time": "2026-12-03T19:45:33.400+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 13.0, "erro": null, "time": "2026-12-03T19:45:34.212+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.9, "erro": null, "time": "2026-12-03T19:45:35.209+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.3, "erro": null, "time": "2026-12-03T19:45:36.207+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.5, "erro": null, "time": "2026-12-03T19:45:37.211+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 10.6, "erro": null, "time": "2026-12-03T19:45:38.206+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.9, "erro": null, "time": "2026-12-03T19:45:39.211+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.6, "erro": null, "time": "2026-12-03T19:45:40.218+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 9.1, "erro": null, "time": "2026-12-03T19:45:41.204+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 10.8, "erro": null, "time": "2026-12-03T19:45:42.210+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 15.5, "erro": null, "time": "2026-12-03T19:45:43.211+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 12.3, "erro": null, "time": "2026-12-03T19:45:44.207+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 10.5, "erro": null, "time": "2026-12-03T19:45:45.208+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 10.6, "erro": null, "time": "2026-12-03T19:45:46.206+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 11.7, "erro": null, "time": "2026-12-03T19:45:47.209+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 12.5, "erro": null, "time": "2026-12-03T19:45:48.207+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 12.2, "erro": null, "time": "2026-12-03T19:45:49.218+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 13.4, "erro": null, "time": "2026-12-03T19:45:50.210+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 8.1, "erro": null, "time": "2026-12-03T19:45:51.203+00:00"}
+{"tipo": "http", "ok": true, "latencia_ms": 13.8, "erro": null, "time": "2026-12-03T19:45:52.209+00:00"}
+{"tipo": "resumo", "rotulo": "demo_baseline", "repeticao": 1, "http_pedidos": 30, "M1_http_sucesso_pct": 100.0, "M2_http_latencia_ms": {"media": 11.6, "mediana": 11.5, "p95": 15.5, "max": 21.1}, "telnet_logins": 1, "telnet_sucesso_pct": 100.0, "telnet_ligacao_ms": {"media": 13.9, "mediana": 13.9, "p95": 13.9, "max": 13.9}, "telnet_ate_login_ms": {"media": 10070.5, "mediana": 10070.5, "p95": 10070.5, "max": 10070.5}, "telnet_login_total_ms": {"media": 10206.2, "mediana": 10206.2, "p95": 10206.2, "max": 10206.2}, "erros": [], "time": "2026-12-03T19:45:53.206+00:00"}

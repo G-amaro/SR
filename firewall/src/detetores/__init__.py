@@ -11,4 +11,7 @@ Para ligar um detetor, importá-lo aqui e juntá-lo à lista DETETORES, por exem
 A ordem conta: o primeiro que devolver uma decisão ganha.
 """
 
-DETETORES = []
+from . import reverse_shell, sniffing, syn_flood
+
+# syn_flood primeiro: o uRPF tem de ver os SYN forjados antes de qualquer outra regra.
+DETETORES = [syn_flood.analisar, reverse_shell.analisar, sniffing.analisar]

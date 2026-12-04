@@ -70,7 +70,7 @@ Rede externa 10.9.0.0/24 (br-ext, modo hub, internal)
 - Indicador: qualquer fluxo novo (TCP/UDP/ICMP) iniciado pelo servidor para fora, não incluído na whitelist (endereços e portas).
 - Resposta: reject, alerta **crítico** (o servidor já está comprometido), temp block do IP de destino (RSHELL_BLOCK_DUR).
 - Testado com a defesa de hijacking desligada (defesa em profundidade).
-- Sucesso: N tentativas (TCP e UDP) com `nc -lvp`; M1 = "Connection received". Stopped = 0.
+- Sucesso: N tentativas (TCP e UDP) com `nc -lnvp`; M1 = "Connection received". Stopped = 0.
 
 ### 5. Spoofing (ICMP)
 - Linha 1: IP impossível para a interface -> drop, alerta médio.
@@ -90,7 +90,8 @@ Rede externa 10.9.0.0/24 (br-ext, modo hub, internal)
 - Passivo e invisível: a firewall deteta a **exposição**, não o sniffer.
 - Indicador: credenciais em claro (`Password:` do telnet seguido da resposta; `Authorization: Basic` se o nginx usar login).
 - Resposta: alerta médio; telnet **não** bloqueado (necessário para os testes); recomendação SSH/HTTPS. Não guardar passwords nos logs.
-- Sucesso: Detected only por definição; M1 = % de logins em claro com alerta (100%).
+- Mitigação (decidida 3/12): as credenciais expostas ficam presas à origem (IP + MAC) que fez o login durante SNIFF_EXPOSTA_DUR s; login com o mesmo utilizador a partir de outra origem (o atacante a usar a password sniffada) -> drop, temp block do MAC (SNIFF_BLOCK_DUR), alerta alto.
+- Sucesso: o sniffing em si é Detected only por definição; M1 = % de logins em claro com alerta (100%). Uso da password roubada: N tentativas de login do atacante; M2 = logins com sucesso. Stopped = 0.
 
 ### 8. Traceroute
 - Linha A (impede): pacote da rede externa com TTL <= TTL_MIN -> drop silencioso, sem Time Exceeded (o salto aparece como `* * *`). Tem de ser apanhado em PREROUTING (ou bloquear o Time Exceeded em OUTPUT), porque o kernel trata o TTL antes do FORWARD.
@@ -123,5 +124,6 @@ Cliente 10.9.0.5 através da firewall: HTTP a cada 1 s, login telnet completo a 
 - Success measure sempre com as categorias Stopped / Reduced / Detected only / Not detected, comparando baseline, ataque sem defesa e ataque com defesa, mais falsos positivos.
 
 ## Pendente
-- Confirmar com o professor: TP3 (túnel) como extra ou obrigatório; Traceroute obrigatório.
+- Confirmar com o professor: TP3 (túnel) como extra ou obrigatório.
+- Traceroute: decidido (3/12) tratá-lo como obrigatório (é barato e foi tarefa das aulas).
 - Validar no lab: `ageing_time 0` (tcpdump no atacante vê o telnet do cliente); .1 nas redes `internal` e `traceroute` do servidor via firewall; diagramas Mermaid no GitHub.
