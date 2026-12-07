@@ -380,7 +380,7 @@ pedido (IP, id, seq) e verifica cada resposta que entra pela eth-ext para a rede
 
 | Linha | Indicador | Resposta |
 |---|---|---|
-| B | MAC de origem da resposta diferente do MAC do next hop (tabela ARP da firewall) | drop, temp block do MAC (`SNIFFSPOOF_BLOCK_DUR`, 120 s), alerta alto |
+| B | MAC de origem da resposta diferente do MAC do next hop (tabela ARP da firewall) | drop, alerta alto; temp block do MAC (`SNIFFSPOOF_BLOCK_DUR`, 120 s) só se houver pedido pendente e o MAC não for "provado" (handshake TCP completo na última hora) |
 | A | sem pedido pendente com o mesmo IP/id/seq, ou depois de `ICMP_TIMEOUT` (10 s) | drop, alerta baixo |
 | C | segunda resposta ao mesmo pedido (duplicado) | drop da segunda, alerta alto, "Detected only" |
 
@@ -403,6 +403,8 @@ docker exec servidor ping -c 10 1.2.3.4                                   # 0 re
 docker exec -it atacante python3 /opt/ataques/sniff_spoof.py              # terminal 1
 docker exec servidor ping -c 10 1.2.3.4                                   # terminal 2: 0 received
 #   eventos: detection alto "MAC diferente do next hop", action (temp block do MAC), drops/temp_block
+#   (se o atacante fez algum curl ao servidor na última hora, está "provado": só drops, sem temp block;
+#    para ver o bloqueio, reiniciar antes a firewall, que limpa os provados)
 
 # 2. ataque com o MAC do next hop forjado (limite da defesa)
 docker exec -it atacante python3 /opt/ataques/sniff_spoof.py --mac-forjado
@@ -422,6 +424,13 @@ docker exec servidor ping -c 5 10.9.0.5                                   # 5 re
 docker exec -it atacante python3 /opt/ataques/sniff_spoof.py --mac-forjado
 docker exec servidor ping -c 5 10.9.0.5                                   # 5 received, sem "(DUP!)"
 #   eventos: 5 detection alto "echo reply duplicado" (Detected only) + drops
+
+# 6. o atacante tenta pôr o cliente bloqueado: um reply forjado com o MAC do cliente, sem ping
+MAC_CLI=$(docker exec cliente cat /sys/class/net/eth0/address)
+MAC_FW=$(docker exec firewall cat /sys/class/net/eth-ext/address)
+docker exec atacante python3 -c "from scapy.all import *; sendp(Ether(src='$MAC_CLI', dst='$MAC_FW')/IP(src='1.2.3.4', dst='192.168.60.5')/ICMP(type=0, id=1, seq=1), iface='eth0', verbose=0)"
+docker exec cliente curl -s --max-time 3 http://192.168.60.5/ >/dev/null && echo "cliente ok"
+#   eventos: detection alto com "mac_bloqueado": false + drop; nenhum temp block do MAC do cliente
 ```
 
 Resultados no lab (7 dez):
@@ -434,6 +443,8 @@ Resultados no lab (7 dez):
 | 3. Atraso + MAC forjado | 0/5 | Stopped (linha A) |
 | 4. Ping ao cliente sem ataque | 5/5 | 0 falsos positivos |
 | 5. Ping ao cliente + MAC do cliente forjado | 5/5, sem DUP | Detected only (linha C) |
+| 6. Reply forjado com o MAC do cliente (sem ping e durante um ping) | 0/5 | drop e alerta, `mac_bloqueado: false`: o cliente não é bloqueado |
+| 1 (repetido depois da alteração) | 0/10 | o atacante (não provado) continua a levar temp block |
 
 Medição **sem defesa** com o detetor ligado (só deteta): `- SNIFFSPOOF_DEFESA=0` no `environment:` da
 firewall e recriar a firewall e o enviador (ver `ContainerConfig` em "Problemas conhecidos").

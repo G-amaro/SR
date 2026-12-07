@@ -11,7 +11,9 @@ passa-se todo na rede externa e é invisível à firewall (limitacoes_e_duvidas.
 Três linhas, por esta ordem:
   B. O MAC de origem da resposta é diferente do MAC do next hop a quem a firewall entregou
      o pedido (tabela ARP da firewall: o próprio host se estiver na rede externa, senão o
-     next hop fictício 10.9.0.1) -> drop, temp block do MAC, alerta alto.
+     next hop fictício 10.9.0.1) -> drop, alerta alto; temp block do MAC só se houver um
+     pedido pendente e o MAC não for "provado" (completou um handshake TCP): assim um
+     atacante não consegue pôr o cliente bloqueado forjando o MAC dele num único pacote.
   A. Não há pedido pendente com o mesmo (IP, id, seq), ou já passou ICMP_TIMEOUT -> drop,
      alerta baixo (pode ser só uma resposta atrasada).
   C. O pedido já teve uma resposta (duplicado) -> drop da segunda, alerta alto. Sem
@@ -30,7 +32,7 @@ from acoes import bloquear
 from config import (ICMP_TIMEOUT, NEXT_HOP_EXT, REDE_EXT, REDE_INT, SNIFFSPOOF_BLOCK_DUR,
                     SNIFFSPOOF_DEFESA)
 from eventos import registar
-from ligacoes import pings
+from ligacoes import mac_provado, pings
 
 ATAQUE = "Sniff-and-then-Spoof"
 OUTCOME = "Stopped" if SNIFFSPOOF_DEFESA else "Detected only"
@@ -70,13 +72,19 @@ def analisar(pkt, ip, t):
     counters = {"id": icmp.id, "seq": icmp.seq}
 
     # B. MAC diferente do next hop: a resposta não veio de quem recebeu o pedido.
+    # Drop sempre. O temp block do MAC só se for mesmo um sniff-and-spoof (há um pedido
+    # pendente a que a resposta forjada responde) e o MAC não for de um cliente conhecido:
+    # senão, um atacante que forjasse o MAC do cliente fazia a firewall bloquear o cliente
+    # com um único pacote. O drop já trava a resposta; o bloqueio é um extra.
     if esperado and t["src_mac"] != esperado:
+        bloquear_mac = SNIFFSPOOF_DEFESA and pendente and not mac_provado(t["src_mac"])
         alerta(f"echo reply de {ip.src} com MAC diferente do next hop: resposta forjada",
-               "alto", t, {**counters, "mac_esperado": esperado})
+               "alto", t, {**counters, "mac_esperado": esperado, "mac_bloqueado": bloquear_mac})
         if not SNIFFSPOOF_DEFESA:
             return None
-        bloquear("mac", t["src_mac"], SNIFFSPOOF_BLOCK_DUR, "envio de echo replies forjados",
-                 attack=ATAQUE, severity="alto")
+        if bloquear_mac:
+            bloquear("mac", t["src_mac"], SNIFFSPOOF_BLOCK_DUR, "envio de echo replies forjados",
+                     attack=ATAQUE, severity="alto")
         return ("drop", "echo reply com MAC diferente do next hop", "alto", ATAQUE)
 
     # A. Sem pedido pendente (nunca houve, ou já passou ICMP_TIMEOUT).

@@ -85,7 +85,7 @@ Rede externa 10.9.0.0/24 (br-ext, modo hub, internal)
 - O "MAC de destino do pedido" é o MAC do **next hop** lido da tabela ARP da firewall (`/proc/net/arp`): no FORWARD o cabeçalho L2 de saída ainda não existe. Para o 1.2.3.4 é o MAC fixo do 10.9.0.1; para um host da rede externa é o MAC dele.
 - Ordem: B, depois A, depois C (`detetores/sniff_spoof.py`).
 - Linha A: reply sem pedido pendente ou depois de ICMP_TIMEOUT (10 s) -> drop, alerta baixo.
-- Linha B: MAC de origem da reply diferente do MAC do next hop -> drop, temp block do MAC (SNIFFSPOOF_BLOCK_DUR, 120 s), alerta alto.
+- Linha B: MAC de origem da reply diferente do MAC do next hop -> drop, alerta alto; temp block do MAC (SNIFFSPOOF_BLOCK_DUR, 120 s) só com pedido pendente e MAC não "provado" (decidido 7/12: senão um atacante bloqueava o cliente forjando o MAC dele num só pacote).
 - Linha C: reply duplicada (mesmo id/seq) -> drop da segunda, alerta alto, outcome "Detected only".
 - SNIFFSPOOF_DEFESA=0 só deteta (medição sem defesa).
 - Sucesso: `ping -c N 1.2.3.4` no servidor; M1 = respostas recebidas. Stopped = 0. Repetir com o MAC forjado.

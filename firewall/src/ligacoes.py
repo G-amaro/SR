@@ -89,6 +89,13 @@ def provado(ip, mac):
     return v is not None and time.monotonic() - v <= PROVADO_DUR
 
 
+def mac_provado(mac):
+    """True se este MAC completou um handshake (com qualquer IP) nos últimos PROVADO_DUR s.
+    Usado para não bloquear o MAC de um cliente conhecido quando um atacante o forja."""
+    agora_m = time.monotonic()
+    return any(m == mac and agora_m - v <= PROVADO_DUR for (_, m), v in provados.items())
+
+
 def limpar_expirados():
     """Chamada pelo ciclo periódico: apaga ligações e pings sem pacotes há demasiado tempo."""
     agora_m = time.monotonic()
