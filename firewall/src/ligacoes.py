@@ -19,7 +19,7 @@ from config import (ICMP_TIMEOUT, PROVADO_DUR, TCP_TIMEOUT_EST, TCP_TIMEOUT_FIM,
 from eventos import lock
 
 ligacoes = {}   # chave -> {"estado": ..., "visto": monotonic, "criada": monotonic, "mac": MAC do cliente}
-pings = {}      # (ip_cliente, ip_servidor, icmp_id) -> monotonic do último echo request
+pings = {}      # (ip_cliente, ip_servidor, icmp_id, seq) -> {"hora": monotonic do pedido, "respostas": nº de replies aceites}
 # Clientes "provados": (ip, mac) que completaram um handshake -> monotonic da última vez.
 # Um IP forjado nunca completa o handshake (não recebe o SYN-ACK), por isso não entra aqui.
 # Usado pelo detetor de SYN flood para dar prioridade a quem já se sabe que é real.
@@ -60,12 +60,15 @@ def ligacao_atualizar(e, flags, do_servidor):
         provados[(e["cliente"], e["mac"])] = e["visto"]
 
 
-def ping_novo(cliente, servidor, icmp_id):
-    pings[(cliente, servidor, icmp_id)] = time.monotonic()
+def ping_novo(cliente, servidor, icmp_id, seq):
+    pings[(cliente, servidor, icmp_id, seq)] = {"hora": time.monotonic(), "respostas": 0}
 
 
-def ping_existente(cliente, servidor, icmp_id):
-    return (cliente, servidor, icmp_id) in pings
+def ping_existente(cliente, servidor, icmp_id, seq):
+    p = pings.get((cliente, servidor, icmp_id, seq))
+    if p is None or time.monotonic() - p["hora"] > ICMP_TIMEOUT:
+        return None
+    return p
 
 
 def meio_abertas():
@@ -92,7 +95,7 @@ def limpar_expirados():
     with lock:
         for chave in [c for c, e in ligacoes.items() if agora_m - e["visto"] > _timeout(e["estado"])]:
             del ligacoes[chave]
-        for chave in [c for c, v in pings.items() if agora_m - v > ICMP_TIMEOUT]:
+        for chave in [c for c, v in pings.items() if agora_m - v["hora"] > ICMP_TIMEOUT]:
             del pings[chave]
         for chave in [c for c, v in provados.items() if agora_m - v > PROVADO_DUR]:
             del provados[chave]

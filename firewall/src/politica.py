@@ -63,17 +63,20 @@ def politica_icmp(ip, t):
     if t["direction"] == "entrada" and ip.dst == SERVIDOR and icmp.type == 8:   # echo request
         if not dentro_da_taxa("icmp", ip.src, ICMP_TAXA, ICMP_RAJADA):
             return ("rate_limit", "demasiados pings desta origem", "baixo")
-        ping_novo(ip.src, ip.dst, icmp.id)
+        ping_novo(ip.src, ip.dst, icmp.id, icmp.seq)
         return PERMITIR
     # Ping do servidor para fora, só para os destinos da whitelist (o detetor de reverse
     # shell já deixou passar este pacote; aqui guarda-se o pedido para aceitar a resposta).
     if (t["direction"] == "saida" and icmp.type == 8
             and ("icmp", ip.dst, None) in SAIDA_PERMITIDA):
-        ping_novo(ip.src, ip.dst, icmp.id)
+        ping_novo(ip.src, ip.dst, icmp.id, icmp.seq)
         return PERMITIR
-    # Echo reply, nos dois sentidos: só passa se a firewall viu o pedido (mesmo par e id).
+    # Echo reply, nos dois sentidos: só passa se a firewall viu o pedido (mesmo par, id e seq)
+    # há menos de ICMP_TIMEOUT s. A entrada não é apagada: um 2.º reply é um duplicado (sniff_spoof.py).
     if icmp.type == 0:
-        if ping_existente(ip.dst, ip.src, icmp.id):
+        p = ping_existente(ip.dst, ip.src, icmp.id, icmp.seq)
+        if p is not None:
+            p["respostas"] += 1
             return PERMITIR
         return ("drop", "echo reply sem pedido conhecido", "baixo")
     return ("drop", "tráfego ICMP não permitido pela política", "baixo")

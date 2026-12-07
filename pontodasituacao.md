@@ -1,4 +1,4 @@
-# TP4: ponto da situação (3 de dezembro de 2026)
+# TP4: ponto da situação (3 de dezembro de 2026, atualizado a 7 dez)
 
 Para quem chega agora: o que já está feito, o que falta e por onde pegar.
 Os passos referidos são os do `steps.txt`. Detalhes de desenho em `decisoes.md`, `ataques_a_defender.md` e `limitacoes_e_duvidas.md`; comandos em `README.md`.
@@ -14,8 +14,8 @@ Os passos referidos são os do `steps.txt`. Detalhes de desenho em `decisoes.md`
 ## Resumo em 30 segundos
 
 - **Feito (passos 1 a 11):** lab Docker completo, firewall base em Python + Scapy + NFQUEUE com política deny por defeito, eventos JSON → Loki → Grafana com dashboard, probe do estado dos serviços, gerador de tráfego legítimo e baseline medida.
-- **Detetores feitos:** Reverse Shell (validado no lab) e Sniffing (por validar no lab), com o script `atacante/ataques/sniffing.py`.
-- **Por fazer (passos 12 a 23):** os outros 6 detetores, os restantes scripts de ataque, não há medições com ataques, e faltam o dashboard final, os testes repetidos, o relatório e a apresentação.
+- **Detetores feitos:** Reverse Shell (validado no lab), Sniffing (por validar no lab), com o script `atacante/ataques/sniffing.py`, e Sniff-and-then-Spoof (validado no lab a 7 dez, com o script `atacante/ataques/sniff_spoof.py`). O SYN Flooding Attack também tem detetor e `scripts/demo_syn_flood.sh` (4 dez), mas a demo ainda não mostra o serviço a cair sem defesa.
+- **Por fazer (passos 12 a 23):** os detetores de TCP RST Attack, TCP Session Hijacking, Spoofing (ICMP) e Traceroute (linha B), os restantes scripts de ataque, não há medições com ataques, e faltam o dashboard final, os testes repetidos, o relatório e a apresentação.
 
 ---
 
@@ -44,7 +44,7 @@ Os passos referidos são os do `steps.txt`. Detalhes de desenho em `decisoes.md`
    - os pacotes com TTL < 2 são apanhados logo em `mangle PREROUTING`, por causa do traceroute.
 2. **`firewall.py`:** para cada pacote cria o dicionário `traffic` e chama `decidir()`, que verifica por esta ordem:
    1. se a origem está em **temp block**;
-   2. os **detetores** (`reverse_shell`, `sniffing`);
+   2. os **detetores** (`syn_flood`, `reverse_shell`, `sniffing`, `sniff_spoof`);
    3. a **política base**.
 
    Depois aplica a decisão (accept, drop, ou drop + RST/ICMP no reject). Um erro no Python também descarta o pacote.
@@ -153,17 +153,19 @@ Em todos os 8 ataques ainda falta o script de ataque, as medições sem e com de
 - **Linha 3:** dar nome ao rate limit que já existe (evento com o ataque) e levantá-lo após `ICMP_SAFE_DUR`;
 - medir com `tcpdump icmp` na vítima.
 
-### 6. Sniff-and-then-Spoof (TP1 1.4/2.3): quase nada, e a política bloqueia o teste
-**Hoje:**
-- o `ping 1.2.3.4` do servidor já passa (whitelist `SAIDA_PERMITIDA` em `config.py`, 3 dez), e a resposta só passa se a firewall viu o pedido (mesmo par de IPs e id);
-- a regra "reply sem pedido" passou a cobrir os dois sentidos; uma resposta forjada com o id certo ainda passa (é o "sem defesa" deste ataque).
+### 6. Sniff-and-then-Spoof (TP1 1.4/2.3): detetor feito e validado no lab (7 dez)
+**Feito (7 dez):** `firewall/src/detetores/sniff_spoof.py`, ligado em `detetores/__init__.py`; script de ataque `atacante/ataques/sniff_spoof.py` (`--mac-forjado`, `--atraso N`).
+- tabela `pings` (`ligacoes.py`) passou a guardar por pedido `(origem, destino, id, seq)` -> `{"hora", "respostas"}`; o `ping_existente()` verifica o `ICMP_TIMEOUT`. **Afeta o Spoofing (ICMP)**, que usa a mesma tabela;
+- só trata echo replies que entram pela eth-ext para a rede interna (pings que o servidor fez para fora). Ordem: **B** (MAC diferente do next hop -> drop, temp block do MAC 120 s, alerta alto), **A** (sem pedido pendente ou depois de `ICMP_TIMEOUT` -> drop, alerta baixo), **C** (duplicado -> drop da segunda, alerta alto, "Detected only");
+- o MAC esperado é o do next hop na tabela ARP da firewall. O next hop `10.9.0.1` tem agora uma **entrada ARP fixa** com um MAC de ninguém (`NEXTHOP_MAC` no compose, posta pelo `start.sh`): sem ela o pedido ia para o MAC da br-ext e o hub não o espalhava (o atacante não via nada). Ver `decisoes.md`;
+- **cliente 10.9.0.5 na `SAIDA_PERMITIDA`** (só ICMP), para os testes de duplicado e de falsos positivos. **Afeta o detetor de Reverse Shell** (sem isto, o ping ao cliente era tratado como reverse shell e bloqueava o IP do cliente);
+- `SNIFFSPOOF_DEFESA=0` só deteta.
+
+**Validado no lab (7 dez):** sem defesa 10/10 respostas forjadas aceites; MAC verdadeiro 0/10 (Stopped, linha B); MAC do next hop forjado 10/10 sem alerta (Not detected: limitação); atraso de 12 s 0/5 (Stopped, linha A); ping ao cliente com o MAC dele forjado 5/5 sem DUP (Detected only, linha C); ping ao cliente sem ataque 5/5 sem alertas (0 falsos positivos). Comandos no `README.md`, secção "Sniff-and-then-Spoof".
 
 **Falta:**
-- guardar por pedido de saída: origem, destino, id, seq, hora e MAC de destino;
-- **Linha A:** reply sem pedido ou depois de `PING_TIMEOUT` → drop, alerta baixo;
-- **Linha B:** MAC da reply diferente do MAC do pedido → drop, temp block do MAC (`SNIFFSPOOF_BLOCK_DUR`), alerta alto;
-- **Linha C:** reply duplicada (mesmo id/seq) → drop da segunda, alerta alto;
-- testar também com o MAC forjado.
+- repetir cada teste 3 vezes e guardar os outputs para o relatório;
+- (opcional) medição sem defesa com o detetor ligado (`SNIFFSPOOF_DEFESA=0`), para mostrar os alertas sem descarte e os `(DUP!)` no caso do cliente.
 
 ### 7. Sniffing (TP1 1.1/2.1/2.1C): detetor feito (3 dez), falta validar no lab
 **Feito (3 dez):** `firewall/src/detetores/sniffing.py`, ligado em `detetores/__init__.py`; script de ataque `atacante/ataques/sniffing.py`.
@@ -238,7 +240,7 @@ Os ataques 2 e 3 partilham o estado por ligação (MAC/TTL/IP ID/seq) e devem fi
 |---|---|---|
 | A | 1 SYN flood | o mais urgente (checkpoint); precisa das medições M1/M2/M3 |
 | B | 2 RST + 3 Hijacking | estado por ligação em `ligacoes.py` |
-| C | 5 Spoofing + 6 Sniff-and-Spoof | tabela IP↔MAC; corrigir primeiro a whitelist do ping 1.2.3.4 |
+| C | 5 Spoofing + 6 Sniff-and-Spoof | 6 feito (7 dez); no 5, reaproveitar o uRPF (`antispoofing.py`) e a nova tabela `pings` |
 | D | 4 Reverse Shell + 7 Sniffing + 8 Traceroute | os mais curtos; mais o dashboard (passo 18) |
 
 ## Como começar a trabalhar

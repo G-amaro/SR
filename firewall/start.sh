@@ -35,6 +35,8 @@ renomear "$MON_IP" eth-mon
 #    Sem isto, o Docker podia usar a rede de monitorização (que tem NAT) como saída.
 # ---------------------------------------------------------------------------
 ip route replace default via 10.9.0.1 dev eth-ext
+ip neigh replace 10.9.0.1 lladdr "${NEXTHOP_MAC:-02:00:00:00:00:01}" dev eth-ext nud permanent
+echo "[start] next hop 10.9.0.1 -> ${NEXTHOP_MAC:-02:00:00:00:00:01} (fixo)"
 echo "[start] rotas:"; ip route
 
 # ---------------------------------------------------------------------------

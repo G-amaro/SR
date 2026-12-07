@@ -4,10 +4,10 @@
 #   Intel/AMD (amd64) -> :large      |  ARM, ex. Mac M1/M2/M3 (arm64) -> :large-arm
 # O Docker (BuildKit) preenche TARGETARCH sozinho; a etapa não usada é ignorada.
 # Sem BuildKit (builder antigo do docker-compose 1.27) fica vazio: usa amd64, como antes.
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 FROM handsonsecurity/seed-ubuntu:large     AS base-amd64
 FROM handsonsecurity/seed-ubuntu:large-arm AS base-arm64
-FROM base-${TARGETARCH}
+FROM base-${TARGETARCH:-amd64}
 
 # iptables: para enviar os pacotes para a NFQUEUE
 # libnetfilter-queue-dev + build-essential + python3-dev: para compilar o módulo NetfilterQueue

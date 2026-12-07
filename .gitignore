@@ -1,2 +1,5 @@
 # Grafo do graphify: cache local, regenerado com `graphify update .`
 graphify-out/
+
+# Cache do Python (gerada ao compilar/testar os .py fora dos containers)
+__pycache__/
