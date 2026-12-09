@@ -1,7 +1,7 @@
 """Ações da firewall além do drop simples: rate limit, temp block e reject.
 
 O drop é só pkt.drop() em firewall.py. Estas funções são usadas pela política base
-e vão ser usadas pelos detetores dos ataques (passos 12 a 17).
+e vão ser usadas pelos detetores dos ataques.
 """
 import time
 

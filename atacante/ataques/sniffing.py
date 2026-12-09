@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sniffing Passwords (TP1 Task 2.1C): o atacante apanha o login telnet do cliente.
+"""Sniffing Passwords: o atacante apanha o login telnet do cliente.
 
 Corre no container do atacante (10.9.0.105). A br-ext está em modo hub, por isso a eth0
 do atacante recebe também o tráfego entre o cliente (10.9.0.5) e a firewall.

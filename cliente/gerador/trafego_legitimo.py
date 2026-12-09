@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gerador de tráfego legítimo e medição (passo 11: baseline; passos 12+: com e sem defesa).
+"""Gerador de tráfego legítimo e medição.
 
 Corre no container do cliente (10.9.0.5), através da firewall, durante --duracao segundos:
   - HTTP: um GET a http://192.168.60.5/ a cada INTERVALO_HTTP segundos.

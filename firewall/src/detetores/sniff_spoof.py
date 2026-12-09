@@ -1,4 +1,4 @@
-"""Detetor de Sniff-and-then-Spoof (TP1 Task 1.4 / 2.3).
+"""Detetor de Sniff-and-then-Spoof.
 
 O ataque: o servidor faz ping para fora (ex.: 1.2.3.4); o atacante, na LAN externa (hub),
 vê o echo request e responde com um echo reply forjado. O servidor acha que o destino
@@ -6,7 +6,7 @@ está vivo.
 
 Só trata echo replies que entram pela eth-ext para a rede interna, ou seja, respostas a
 pings que o SERVIDOR fez. O caso "cliente faz ping ao servidor e o atacante responde"
-passa-se todo na rede externa e é invisível à firewall (limitacoes_e_duvidas.md).
+passa-se todo na rede externa e é invisível à firewall.
 
 Três linhas, por esta ordem:
   B. O MAC de origem da resposta é diferente do MAC do next hop a quem a firewall entregou

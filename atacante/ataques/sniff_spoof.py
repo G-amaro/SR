@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Sniff-and-then-Spoof (TP1 Task 1.4 / 2.3): o atacante vê os echo requests na LAN e
+"""Sniff-and-then-Spoof: o atacante vê os echo requests na LAN e
 responde com echo replies forjados, para o servidor achar que o destino está vivo.
 
 Corre no container do atacante (10.9.0.105). A br-ext está em modo hub, por isso a eth0
 recebe também os pings que o servidor faz para fora através da firewall.
 Só responde a pedidos vindos da rede interna (o servidor): os pings do cliente ao servidor
-não interessam aqui (acontecem fora da firewall, ver limitacoes_e_duvidas.md).
+não interessam aqui (acontecem fora da firewall).
 
     docker exec -it atacante python3 /opt/ataques/sniff_spoof.py                # MAC verdadeiro
     docker exec -it atacante python3 /opt/ataques/sniff_spoof.py --mac-forjado  # MAC do next hop
