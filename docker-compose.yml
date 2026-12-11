@@ -65,6 +65,7 @@ services:
       # script de demonstração poder alternar: SYN_DEFESA=0 docker-compose up -d firewall.
       - URPF_MODO=${URPF_MODO:-estrito}
       - SYN_DEFESA=${SYN_DEFESA:-1}
+      - NEXTHOP_MAC=02:00:00:00:00:01
     volumes:
       - ./firewall/src:/opt/firewall:ro     # código Python: editar e "docker restart firewall"
       - firewall-eventos:/var/log/firewall  # eventos JSON (lidos pelo enviador)

@@ -4,7 +4,7 @@ Laboratório em containers Docker: atacante, cliente legítimo, firewall (Python
 servidor protegido (nginx + telnet) e monitorização (Loki + Grafana).
 Topologia completa em [`topologia.md`](topologia.md); versão curta em [`topologia_simplificada.md`](topologia_simplificada.md).
 
-> **Estado (3 dez):** lab completo; firewall com a política base (deny por defeito) e os detetores de Reverse Shell e Sniffing.
+> **Estado (7 dez):** lab completo; firewall com a política base (deny por defeito) e os detetores de SYN Flooding Attack, Reverse Shell, Sniffing e Sniff-and-then-Spoof.
 > Os outros ataques estão em curso (ver `pontodasituacao.md`).
 
 ## Estrutura
@@ -372,6 +372,88 @@ Medição **sem defesa** (só deteta, o login do atacante entra): pôr `- SNIFF_
 outcome "Detected only"). No fim tirar a linha e voltar a fazer `up -d`.
 Para tirar o bloqueio antes dos 300 s (ex.: entre testes de outros ataques): `docker restart firewall enviador && sudo ./scripts/pos_arranque.sh`.
 
+## Sniff-and-then-Spoof (detetor `detetores/sniff_spoof.py`)
+
+O servidor faz ping para fora (`1.2.3.4`, que não existe); o atacante vê o echo request no hub e
+responde com um echo reply forjado (`atacante/ataques/sniff_spoof.py`). A firewall guarda cada
+pedido (IP, id, seq) e verifica cada resposta que entra pela eth-ext para a rede interna:
+
+| Linha | Indicador | Resposta |
+|---|---|---|
+| B | MAC de origem da resposta diferente do MAC do next hop (tabela ARP da firewall) | drop, alerta alto; temp block do MAC (`SNIFFSPOOF_BLOCK_DUR`, 120 s) só se houver pedido pendente e o MAC não for "provado" (handshake TCP completo na última hora) |
+| A | sem pedido pendente com o mesmo IP/id/seq, ou depois de `ICMP_TIMEOUT` (10 s) | drop, alerta baixo |
+| C | segunda resposta ao mesmo pedido (duplicado) | drop da segunda, alerta alto, "Detected only" |
+
+O next hop `10.9.0.1` tem uma entrada ARP fixa com um MAC de ninguém (`NEXTHOP_MAC`, posta pelo
+`start.sh`): o 10.9.0.1 real é a própria br-ext, e o hub não espalha tramas para o MAC dela.
+Confirmar:
+
+```bash
+docker exec firewall ip neigh show 10.9.0.1     # lladdr 02:00:00:00:00:01 PERMANENT
+```
+
+Testes (terminal 1 = atacante, terminal 2 = servidor; parar o atacante sempre com **Ctrl-C**, nunca Ctrl-Z).
+Depois de cada teste: `docker exec firewall grep -a '"Sniff-and-then-Spoof"' /var/log/firewall/eventos.jsonl | tail -n 5`.
+
+```bash
+# 0. sem ataque: o 1.2.3.4 não responde
+docker exec servidor ping -c 10 1.2.3.4                                   # 0 received
+
+# 1. ataque com o MAC verdadeiro do atacante (linha B)
+docker exec -it atacante python3 /opt/ataques/sniff_spoof.py              # terminal 1
+docker exec servidor ping -c 10 1.2.3.4                                   # terminal 2: 0 received
+#   eventos: detection alto "MAC diferente do next hop", action (temp block do MAC), drops/temp_block
+#   (se o atacante fez algum curl ao servidor na última hora, está "provado": só drops, sem temp block;
+#    para ver o bloqueio, reiniciar antes a firewall, que limpa os provados)
+
+# 2. ataque com o MAC do next hop forjado (limite da defesa)
+docker exec -it atacante python3 /opt/ataques/sniff_spoof.py --mac-forjado
+docker exec servidor ping -c 10 1.2.3.4                                   # 10 received, sem eventos
+
+# 3. resposta atrasada, com o MAC forjado para passar a linha B (linha A)
+docker exec -it atacante python3 /opt/ataques/sniff_spoof.py --mac-forjado --atraso 12
+docker exec servidor ping -c 5 1.2.3.4                                    # 0 received
+#   eventos: 5 detection baixo "sem pedido pendente" + drops; sem temp block
+#   (o script responde a um pedido de cada vez: esperar ~1 min antes do Ctrl-C)
+
+# 4. falsos positivos: ping a um host que existe, sem ataque
+docker exec atacante pkill -f sniff_spoof.py                              # garantir que não há atacante
+docker exec servidor ping -c 5 10.9.0.5                                   # 5 received, sem eventos
+
+# 5. duplicado: ping ao cliente com o atacante a forjar o MAC do cliente (linha C)
+docker exec -it atacante python3 /opt/ataques/sniff_spoof.py --mac-forjado
+docker exec servidor ping -c 5 10.9.0.5                                   # 5 received, sem "(DUP!)"
+#   eventos: 5 detection alto "echo reply duplicado" (Detected only) + drops
+
+# 6. o atacante tenta pôr o cliente bloqueado: um reply forjado com o MAC do cliente, sem ping
+MAC_CLI=$(docker exec cliente cat /sys/class/net/eth0/address)
+MAC_FW=$(docker exec firewall cat /sys/class/net/eth-ext/address)
+docker exec atacante python3 -c "from scapy.all import *; sendp(Ether(src='$MAC_CLI', dst='$MAC_FW')/IP(src='1.2.3.4', dst='192.168.60.5')/ICMP(type=0, id=1, seq=1), iface='eth0', verbose=0)"
+docker exec cliente curl -s --max-time 3 http://192.168.60.5/ >/dev/null && echo "cliente ok"
+#   eventos: detection alto com "mac_bloqueado": false + drop; nenhum temp block do MAC do cliente
+```
+
+Resultados no lab (7 dez):
+
+| Teste | M1 (received) | Resultado |
+|---|---|---|
+| Sem defesa (antes do detetor) | 10/10 | o ataque funciona |
+| 1. MAC verdadeiro | 0/10 | Stopped (linha B) |
+| 2. MAC do next hop forjado | 10/10 | Not detected (limitação: `limitacoes_e_duvidas.md`) |
+| 3. Atraso + MAC forjado | 0/5 | Stopped (linha A) |
+| 4. Ping ao cliente sem ataque | 5/5 | 0 falsos positivos |
+| 5. Ping ao cliente + MAC do cliente forjado | 5/5, sem DUP | Detected only (linha C) |
+| 6. Reply forjado com o MAC do cliente (sem ping e durante um ping) | 0/5 | drop e alerta, `mac_bloqueado: false`: o cliente não é bloqueado |
+| 1 (repetido depois da alteração) | 0/10 | o atacante (não provado) continua a levar temp block |
+
+Medição **sem defesa** com o detetor ligado (só deteta): `- SNIFFSPOOF_DEFESA=0` no `environment:` da
+firewall e recriar a firewall e o enviador (ver `ContainerConfig` em "Problemas conhecidos").
+O temp block (teste 1) apanha todo o tráfego do MAC do atacante durante 120 s: antes de testar outro
+ataque, esperar ou `docker restart firewall enviador && sudo ./scripts/pos_arranque.sh`.
+
+O ping a `10.9.0.5` sai porque o cliente está na whitelist de saída (`SAIDA_PERMITIDA` em `config.py`);
+sem isso, o detetor de Reverse Shell tratava-o como ataque e bloqueava o IP do cliente.
+
 ## Problemas conhecidos
 
 | Sintoma | Causa | Solução |
@@ -384,4 +466,7 @@ Para tirar o bloqueio antes dos 300 s (ex.: entre testes de outros ataques): `do
 | `can't open file '/opt/firewall/firewall.py'` e a firewall não aparece no `docker ps` | falta `firewall/src/firewall.py` no repositório (o Docker monta uma pasta vazia) | copiar a pasta `firewall/src/` inteira (todos os `.py` e `detetores/`) e `docker start firewall` |
 | `curl` do cliente fica pendurado e a firewall não mostra pacotes | o iptables do host (regras do Docker para redes `internal`) descarta o tráfego dentro da br-ext/br-int | correr `sudo ./scripts/pos_arranque.sh` (acrescenta as regras na chain DOCKER-USER) |
 | `curl` devolve `403 Forbidden` (nginx) | o `index.html` veio da pasta partilhada sem permissão de leitura para o nginx | o Dockerfile já faz `chmod 644`; `docker-compose up -d --build servidor` e `sudo ./scripts/pos_arranque.sh` |
+| `KeyError: 'ContainerConfig'` (ou `No such image`) ao fazer `docker-compose up` | bug do docker-compose 1.29 com o Docker recente, ao **recriar** um container | `docker rm -f <container>` (se for a firewall, também `enviador`), depois `docker-compose up -d <container>` e `sudo ./scripts/pos_arranque.sh` |
+| `exec /bin/sh: exec format error` no build | imagem SEED de Intel/AMD numa máquina ARM | os Dockerfiles usam `ARG TARGETARCH` sem valor por omissão e `FROM base-${TARGETARCH:-amd64}`: confirmar que não voltou a ter `=amd64` |
+| O atacante não vê o `ping 1.2.3.4` do servidor | a firewall está a usar o MAC real do 10.9.0.1 (a br-ext), e o hub não espalha tramas para a própria bridge | `docker exec firewall ip neigh show 10.9.0.1` tem de mostrar `02:00:00:00:00:01 PERMANENT`; senão `docker-compose up -d --build firewall` |
 | Grafana mostra `failed to load its application files` | Firefox da VM SEED demasiado antigo para o Grafana 11 | `sudo apt update && sudo apt install --only-upgrade firefox`, fechar e reabrir o Firefox |

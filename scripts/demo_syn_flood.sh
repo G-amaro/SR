@@ -1,5 +1,5 @@
 #!/bin/bash
-# Demonstração completa do SYN Flooding Attack (TP2 Task 1), de uma só vez.
+# Demonstração completa do SYN Flooding Attack, de uma só vez.
 #
 #   sudo ./scripts/demo_syn_flood.sh [duracao_s]      # omissão: 60 s por fase
 #

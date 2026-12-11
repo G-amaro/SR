@@ -55,7 +55,7 @@ RSHELL_BLOCK_DUR = _env("RSHELL_BLOCK_DUR", "120")
 # Whitelist de saída: fluxos que a rede interna pode começar, como (proto, destino, porta).
 # Única exceção: o `ping 1.2.3.4` do servidor (cenário Sniff-and-then-Spoof, TP1); no ICMP
 # não há porta (None). Tudo o resto que o servidor tente abrir para fora é reverse shell.
-SAIDA_PERMITIDA = {("icmp", "1.2.3.4", None)}
+SAIDA_PERMITIDA = {("icmp", "1.2.3.4", None), ("icmp", "10.9.0.5", None)}
 
 # --- Sniffing (detetores/sniffing.py) -------------------------------------------
 # Depois de uma password passar em claro no telnet, o utilizador fica associado ao MAC que
@@ -123,8 +123,19 @@ IP_FIREWALL = {"eth-ext": "10.9.0.11", "eth-int": "192.168.60.11"}  # origem dos
 PROTOS = {1: "icmp", 6: "tcp", 17: "udp"}
 HOOK_PREROUTING = 0   # NF_INET_PRE_ROUTING (traceroute, regra mangle do start.sh)
 
+# --- Sniff-and-then-Spoof (detetores/sniff_spoof.py) ------------------------------
+# Next hop da rota default da firewall (start.sh). Tem uma entrada ARP fixa com um MAC de
+# ninguém (NEXTHOP_MAC no docker-compose.yml): é esse o MAC esperado nas respostas de fora.
+NEXT_HOP_EXT = "10.9.0.1"
+# Um MAC que envie echo replies forjados fica em temp block durante SNIFFSPOOF_BLOCK_DUR s.
+SNIFFSPOOF_BLOCK_DUR = _env("SNIFFSPOOF_BLOCK_DUR", "120")
+# SNIFFSPOOF_DEFESA=0 só deteta (medição sem defesa): regista os alertas, mas não descarta nem bloqueia.
+SNIFFSPOOF_DEFESA = os.environ.get("SNIFFSPOOF_DEFESA", "1") == "1"
+
 # --- Valores possíveis dos campos dos eventos (passo 8) ------------------------
 EVENT_TYPES = ("decision", "detection", "action", "service_status")
 DECISOES = ("allow", "drop", "reject", "rate_limit", "temp_block")
 SEVERIDADES = ("info", "baixo", "médio", "alto", "crítico")
 OUTCOMES = ("benign", "Stopped", "Reduced", "Detected only", "Not detected")
+
+

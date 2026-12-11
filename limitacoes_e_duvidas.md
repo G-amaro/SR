@@ -43,10 +43,14 @@
 
 ### Sniff-and-then-Spoof
 - Só é defensável quando o ping atravessa a firewall (o servidor a fazer ping para fora). O caso "cliente faz ping ao servidor e o atacante responde" acontece todo na rede externa e é invisível.
-- O id e o seq do ICMP são copiados pelo atacante; a linha "resposta sem pedido" só apanha respostas às cegas.
-- Duplicados só detetam: a resposta falsa costuma chegar primeiro.
+- O id e o seq do ICMP são copiados pelo atacante; a linha A ("resposta sem pedido") só apanha respostas às cegas ou atrasadas (depois de ICMP_TIMEOUT). O atacante das aulas responde logo: no cenário real é a linha B (MAC) que o trava.
+- **MAC forjado (testado a 7/12):** se o atacante usar como origem o MAC do next hop (`--mac-forjado`, copiado do Ether de destino do próprio pedido), passa a linha B. Com o 1.2.3.4, que não existe, também não há resposta verdadeira para gerar um duplicado: as 10 respostas forjadas foram aceites sem alerta (**Not detected**). Próximo passo possível: o TTL (uma resposta vinda de longe através do gateway chega com TTL abaixo do que o Scapy envia), mas o atacante controla o TTL.
+- Duplicados só detetam: a primeira resposta é aceite e não se sabe se é a falsa ou a verdadeira (com o atacante na mesma LAN chegam quase ao mesmo tempo). Num host que existe, a informação "está vivo" que o servidor recebe está certa na mesma.
+- O temp block da linha B apanha todo o tráfego desse MAC durante SNIFFSPOOF_BLOCK_DUR (afeta outros testes feitos a partir do atacante). Se o MAC esperado não estiver na tabela ARP, a linha B não dispara (nunca bloqueia às cegas).
+- **Bloqueio do cliente forjando o MAC dele (corrigido a 7/12):** um único echo reply com o MAC do cliente punha o MAC do cliente em temp block (DoS provocado pela firewall). Agora a linha B descarta sempre, mas só bloqueia o MAC se houver pedido pendente e o MAC não for "provado" (handshake TCP completo nos últimos PROVADO_DUR s). Consequência: um atacante "provado" (fez um `curl` ao servidor) leva só drops, sem temp block; o resultado continua Stopped, porque é o drop que trava a resposta. O mesmo risco existe nos outros bloqueios por MAC (SYN flood `SP_SAME_MAC`, e futuros RST/Hijacking): a discutir uma regra comum.
+- Lab: o next hop 10.9.0.1 tem uma entrada ARP fixa com um MAC de ninguém (`decisoes.md`): sem ela, o pedido ia para o MAC da br-ext e o atacante não o via. Num hub verdadeiro com um router ligado, o atacante veria o pedido a caminho do router.
 - O ping a 10.9.0.99 (inexistente, mesma rede) só resulta com ARP spoofing (extra, fora de âmbito).
-- O caso 8.8.8.8 depende do gateway do Docker (o MAC esperado é o do gateway).
+- O caso 8.8.8.8 (host que existe e responde) é reproduzido com o ping ao cliente 10.9.0.5: há resposta verdadeira e resposta forjada, e entra a linha C (duplicados).
 
 ### Sniffing
 - É passivo e invisível à firewall: só se deteta a exposição (credenciais em claro), não o sniffer.

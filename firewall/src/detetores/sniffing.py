@@ -1,4 +1,4 @@
-"""Detetor de Sniffing (TP1 Task 2.1C: Sniffing Passwords em telnet).
+"""Detetor de Sniffing.
 
 O ataque: o atacante está na mesma LAN do cliente (hub) e lê o login telnet, que não é
 cifrado. O sniffer é passivo: não envia nada, por isso a firewall não o consegue ver.

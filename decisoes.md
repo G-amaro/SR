@@ -30,7 +30,8 @@ Rede externa 10.9.0.0/24 (br-ext, modo hub, internal)
 - **Gateways .1 do Docker** (o host tem um IP em cada bridge): mantêm-se. br-int e br-ext com `internal: true` (sem NAT). Rota default do servidor via firewall, configurada a partir do host (`nsenter`), sem `NET_ADMIN` no servidor. Validar com `traceroute`.
 - **br-mon não é `internal`** (o Docker não publica portas de redes internas). Grafana publicado só em `127.0.0.1:3000`. A firewall faz DROP ao FORWARD de/para a eth-mon, exceto a exceção do probe.
 - **Sniff-and-then-Spoof:** o servidor faz `ping 1.2.3.4` (caso do TP1); a firewall usa `default via 10.9.0.1` (next hop falso, sem NAT); o hub espalha o pedido e o atacante vê-o. Não usar um 10.9.0.x inexistente (sem resposta ARP, o pedido nunca sai).
-- O servidor **não inicia ligações para fora** (egress default deny), exceto a whitelist (ICMP echo para 1.2.3.4).
+- **Entrada ARP fixa para o next hop (7/12):** o 10.9.0.1 real é a própria br-ext (o host), e uma bridge Linux entrega ao host as tramas para o MAC dela sem as espalhar, mesmo com `ageing_time 0`: o atacante não via o pedido. O `start.sh` põe `10.9.0.1 -> NEXTHOP_MAC` (`02:00:00:00:00:01`, um MAC de ninguém, definido no `docker-compose.yml`) com `nud permanent`; a bridge espalha estas tramas por todas as portas. Coerente com o diagrama (não há gateway na rede externa: o next hop é fictício). Alternativa estudada e posta de lado: porta SPAN no host (`tc mirred`).
+- O servidor **não inicia ligações para fora** (egress default deny), exceto a whitelist `SAIDA_PERMITIDA`: ICMP echo para 1.2.3.4 e, desde 7/12, para o cliente 10.9.0.5 (testes de duplicado e de falsos positivos do Sniff-and-then-Spoof).
 - **Firewall:** sysctls `ip_forward=1`, `rp_filter=0` (o uRPF é feito e registado pelo nosso código), `send_redirects=0`; capabilities `NET_ADMIN`, `NET_RAW`. NFQUEUE em PREROUTING (TTL baixo, traceroute) e FORWARD (resto).
 - **Telemetria:** a firewall escreve eventos JSON lines num ficheiro; um **enviador próprio em Python**, como sidecar da firewall (`network_mode: service:firewall`), envia-os ao Loki pela eth-mon (o Grafana Alloy foi descartado: não arranca com o Docker da VM SEED, cujo seccomp bloqueia a syscall `clone3`). Se o Loki cair, os eventos ficam no ficheiro e são reenviados.
 - **Estado dos serviços:** **probe nosso** na rede de monitorização. Testa nginx :80 e telnet :23 através da firewall (exceção explícita: só o IP do probe, só para 192.168.60.5:80/23), e o Loki/Grafana localmente. Envia o resultado (`service_status`, up/down, latência) diretamente ao Loki. Prometheus + blackbox exporter ficam como extra opcional.
@@ -80,10 +81,13 @@ Rede externa 10.9.0.0/24 (br-ext, modo hub, internal)
 
 ### 6. Sniff-and-then-Spoof
 - Cenário de teste: o **servidor** faz ping para fora (o pedido e a resposta atravessam a firewall).
-- A firewall guarda por pedido: origem, destino, id, seq, hora e MAC de destino.
-- Linha A: reply sem pedido pendente ou depois de PING_TIMEOUT -> drop, alerta baixo.
-- Linha B: MAC de origem da reply diferente do MAC de destino do pedido -> drop, temp block do MAC (SNIFFSPOOF_BLOCK_DUR), alerta alto.
-- Linha C: reply duplicada (mesmo id/seq) -> drop da segunda, alerta alto/crítico (só deteta).
+- A firewall guarda por pedido (tabela `pings` em `ligacoes.py`): origem, destino, id, seq, hora e nº de respostas aceites.
+- O "MAC de destino do pedido" é o MAC do **next hop** lido da tabela ARP da firewall (`/proc/net/arp`): no FORWARD o cabeçalho L2 de saída ainda não existe. Para o 1.2.3.4 é o MAC fixo do 10.9.0.1; para um host da rede externa é o MAC dele.
+- Ordem: B, depois A, depois C (`detetores/sniff_spoof.py`).
+- Linha A: reply sem pedido pendente ou depois de ICMP_TIMEOUT (10 s) -> drop, alerta baixo.
+- Linha B: MAC de origem da reply diferente do MAC do next hop -> drop, alerta alto; temp block do MAC (SNIFFSPOOF_BLOCK_DUR, 120 s) só com pedido pendente e MAC não "provado" (decidido 7/12: senão um atacante bloqueava o cliente forjando o MAC dele num só pacote).
+- Linha C: reply duplicada (mesmo id/seq) -> drop da segunda, alerta alto, outcome "Detected only".
+- SNIFFSPOOF_DEFESA=0 só deteta (medição sem defesa).
 - Sucesso: `ping -c N 1.2.3.4` no servidor; M1 = respostas recebidas. Stopped = 0. Repetir com o MAC forjado.
 
 ### 7. Sniffing
