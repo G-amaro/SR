@@ -66,6 +66,25 @@ SNIFF_EXPOSTA_DUR = _env("SNIFF_EXPOSTA_DUR", "3600")
 SNIFF_BLOCK_DUR = _env("SNIFF_BLOCK_DUR", "300")
 SNIFF_REUSO_BLOQ = os.environ.get("SNIFF_REUSO_BLOQ", "1") == "1"
 
+# --- TCP Session Hijacking (detetores/hijacking.py) ----------------------------
+# Duração do bloqueio temporário do MAC suspeito.
+HIJACK_BLOCK_DUR = _env("HIJACK_BLOCK_DUR", "120")
+# HIJACK_DEFESA=0 permite medir o ataque sem a mitigação específica.
+HIJACK_DEFESA = os.environ.get("HIJACK_DEFESA", "1") == "1"
+
+ACK_STORM_N = _env("ACK_STORM_N", "30", int)
+ACK_STORM_DUR = _env("ACK_STORM_DUR", "1")
+HIJACK_IP_ID_DELTA = _env("HIJACK_IP_ID_DELTA", "32", int)
+
+HIJACK_BLACKLIST = (
+    b"rm ",
+    b"/dev/tcp/",
+    b"nc ",
+    b"bash -i",
+    b"wget",
+    b"curl",
+)
+
 # --- Anti-spoofing / uRPF (antispoofing.py) ---------------------------------------
 # "estrito": na eth-ext só a rede externa (e a resposta ao ping 1.2.3.4).
 # "solto": na eth-ext só se recusam IPs impossíveis (as nossas redes, reservados).

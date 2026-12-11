@@ -125,6 +125,30 @@ def rejeitar(ip, t):
         print(f"[firewall] erro no reject: {e}", flush=True)
 
 
+# --- Terminar sessão (RST aos dois lados) ---------------------------------------
+
+def terminar_sessao(chave, e):
+    """Envia RST ao servidor (em nome do cliente) e ao cliente (em nome do servidor).
+    Precisa do último seq/ack visto em cada sentido (e["hijack_ult"]).
+    Devolve True se os dois RST foram enviados."""
+    cli_ip, cli_port, srv_ip, srv_port = chave
+    ult = e.get("hijack_ult", {})
+    c, s = ult.get("cliente"), ult.get("servidor")
+    if not c or not s:
+        return False
+    try:
+        # Para o servidor, a fingir ser o cliente: seq = próximo seq que o servidor espera.
+        send(IP(src=cli_ip, dst=srv_ip) /
+             TCP(sport=cli_port, dport=srv_port, flags="RA",
+                 seq=s["ack"], ack=s["prox_seq"]))
+        send(IP(src=srv_ip, dst=cli_ip) /
+             TCP(sport=srv_port, dport=cli_port, flags="RA",
+                 seq=c["ack"], ack=c["prox_seq"]))
+    except Exception as ex:   # falhar o RST não pode impedir o descarte
+        print(f"[firewall] erro ao terminar sessão: {ex!r}", flush=True)
+        return False
+    e["estado"] = "fim"       # mesmo estado que ligacao_atualizar usa para um RST
+    return True
 # --- Limpeza dos contadores -----------------------------------------------------
 
 def limpar_contadores():
